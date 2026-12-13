@@ -432,6 +432,7 @@
     .stat-card .value.green { color: var(--grass-deep); background: none; -webkit-background-clip: unset; }
     .stat-card .value.accent { color: var(--signal); background: none; -webkit-background-clip: unset; }
     .stat-card .value.orange { color: var(--clay-deep); background: none; -webkit-background-clip: unset; }
+    .stat-card .sub { font-size: 11px; color: var(--ink-muted); margin-top: 6px; }
 
     /* Small baseball emoji used inline next to HR counts. The raw emoji
        crowds the number — pad + size it down a touch so "3 ⚾" reads
@@ -5793,8 +5794,11 @@
       // hit-rate trio. Capture Rate was the only headline-worthy metric;
       // splitting it three ways shows trend (14d) and reach (top-50).
       //
-      //   Season hit rate — picks∩HRs / total HRs over the full window.
-      //   14d hit rate    — same, last 14 days. Trend signal.
+      //   HRs on our card (window) — picks∩HRs / total HRs over the
+      //       exported window (hr_recap.json, ~60 days). This is capture
+      //       (recall), NOT the Performance tab's hit rate (picks that
+      //       homered / picks), so it is labelled differently on purpose.
+      //   HRs on our card (last 14 slates) — same, trend signal.
       //   Top-50 hit rate — % of HRs whose hitter was in our top 50 by
       //                     composite that day. A wider-net "did the
       //                     model at least see this guy" signal.
@@ -5815,9 +5819,9 @@
       const top50Rate = totalHRs > 0 ? (top50Caught / totalHRs * 100).toFixed(1) : '0';
 
       document.getElementById('hrRecapStats').innerHTML = `
-        <div class="stat-card"><div class="label">Season Hit Rate</div><div class="value orange">${seasonRate}%</div></div>
-        <div class="stat-card"><div class="label">14d Hit Rate</div><div class="value accent">${rate14d}%</div></div>
-        <div class="stat-card"><div class="label">Top-50 Hit Rate</div><div class="value green">${top50Rate}%</div></div>
+        <div class="stat-card"><div class="label">HRs on our card · last ${recap.length} slates</div><div class="value orange">${seasonRate}%</div><div class="sub">${totalPicked} of ${totalHRs} HR hitters</div></div>
+        <div class="stat-card"><div class="label">HRs on our card · last ${recent.length} slates</div><div class="value accent">${rate14d}%</div><div class="sub">${recentPicked} of ${recentHRs} HR hitters</div></div>
+        <div class="stat-card"><div class="label">HRs from our top 50</div><div class="value green">${top50Rate}%</div><div class="sub">${top50Caught} of ${totalHRs} HR hitters</div></div>
       `;
       // Populate date selector — most recent first
       const sel = document.getElementById('recapDateSelect');
