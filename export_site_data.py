@@ -77,13 +77,51 @@ def atomic_write_json(path: Path, data, indent: int = 2) -> None:
 # also leaves daily_picks empty, and those two states must render
 # differently (empty state vs. stale-card-plus-red-CI).
 
-def _no_games_date(today: str | None = None) -> str | None:
-    """Return the date string when today is an explicit no-games day.
+#
+# 2026-12-16: the results file only exists in the workflow that ran
+# generate_picks, so other workflows (outcomes, revalidate) exported a
+# different slate_date.json. load_picks_to_db now also writes the signal
+# to slate_status, which travels with hr_bets.db via R2. The DB is checked
+# first; the results file stays as a fallback.
 
-    Reads results/picks_<today>.json (written by generate_picks). Returns
-    None when the file is absent, unreadable, or does not carry
-    no_games=true — i.e. anything other than a confirmed off day.
+def _no_games_date_from_db(conn) -> str | None:
+    """Newest slate_status no_games date, if it is later than the newest
+    selected daily_picks date. None otherwise (incl. pre-migration DBs)."""
+    try:
+        row = conn.execute(
+            "SELECT MAX(date) FROM slate_status WHERE no_games = 1"
+        ).fetchone()
+        ng_date = row[0] if row else None
+        if not ng_date:
+            return None
+        row = conn.execute(
+            "SELECT MAX(date) FROM daily_picks WHERE selected = 1"
+        ).fetchone()
+        picks_date = row[0] if row else None
+    except sqlite3.Error:
+        return None
+    if picks_date is None or ng_date > picks_date:
+        return ng_date
+    return None
+
+
+def _no_games_date(conn=None, today: str | None = None) -> str | None:
+    """Return the slate date when the current slate is an explicit no-games day.
+
+    1. slate_status in the DB (written by load_picks_to_db): the newest
+       no_games date wins when it is later than MAX(daily_picks.date
+       WHERE selected = 1).
+    2. Fallback: results/picks_<today>.json (written by generate_picks)
+       carrying no_games=true.
+
+    Returns None for anything other than a confirmed off day. An empty
+    daily_picks table alone never counts as one.
     """
+    if conn is not None:
+        db_date = _no_games_date_from_db(conn)
+        if db_date:
+            return db_date
+
     today = today or datetime.now().strftime("%Y-%m-%d")
     path = RESULTS_DIR / f"picks_{today}.json"
     try:
@@ -134,7 +172,7 @@ def export_slate_date(conn, out_dir: Path) -> str:
     # B33: an explicit no-games day wins over MAX(date). Without this the
     # query below resolves to yesterday and the worker/dashboard keep
     # presenting the previous slate as today's.
-    no_games_date = _no_games_date()
+    no_games_date = _no_games_date(conn)
     if no_games_date:
         payload = {
             "date":       no_games_date,
@@ -183,7 +221,7 @@ def export_latest_picks(conn, out_dir: Path):
 
     # B33: explicit no-games day - emit an empty card with the flag set
     # instead of re-exporting yesterday's picks under today's banner.
-    no_games_date = _no_games_date()
+    no_games_date = _no_games_date(conn)
     if no_games_date:
         atomic_write_json(out_dir / "picks_latest.json", {
             "date":        no_games_date,
