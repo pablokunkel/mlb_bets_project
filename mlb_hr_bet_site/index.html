@@ -3189,7 +3189,7 @@
         const orderPill = (typeof bo === 'number' || (typeof bo === 'string' && /^\d+$/.test(bo)))
           ? `<span class="order-pill">#${bo}</span>` : '';
         const headshotImg = headshot
-          ? `<img class="headshot" src="${headshot}" alt="${name}" onerror="this.style.display='none'"/>`
+          ? `<img class="headshot" src="${headshot}" alt="${name}" onerror="this.style.visibility='hidden'"/>`
           : `<div class="headshot"></div>`;
         html += `<div class="scoreboard-row clickable-row" data-pid="${pid}">
           <div class="rank">${i + 1}</div>
@@ -3394,7 +3394,7 @@
         const pid = p.batter_id || p.player_id || '';
         const headshot = pid ? headshotUrl(pid) : '';
         const headshotEl = headshot
-          ? `<img class="lab-headshot" src="${headshot}" alt="${p.batter_name || ''}" onerror="this.style.display='none'"/>`
+          ? `<img class="lab-headshot" src="${headshot}" alt="${p.batter_name || ''}" onerror="this.style.visibility='hidden'"/>`
           : `<div class="lab-headshot"></div>`;
         const score = p._lab_score != null
           ? p._lab_score.toFixed(1)
