@@ -4902,6 +4902,94 @@ def pin_b33_schedule_error_raises_not_simulates() -> Result:
     finally:
         gp.get_schedule = original
 
+def pin_b33_slate_date_same_with_or_without_results_file() -> Result:
+    """B33 follow-up (2026-12-16): export_site_data gives the same
+    slate_date.json whether or not results/picks_<date>.json is on disk.
+
+    load_picks_to_db writes slate_status(no_games=1) for an off day;
+    _no_games_date reads it when it is later than the newest selected
+    daily_picks date. Also pins that an empty daily_picks table alone is
+    NOT read as a no-games day.
+    """
+    import json as _json
+    import shutil
+    import sqlite3
+    import tempfile
+    from datetime import datetime as _dt, timedelta as _td
+    from pathlib import Path as _Path
+    import export_site_data as esd
+    from etl.db import create_tables
+    from load_picks_to_db import load_picks
+
+    name = "B33 slate_date same with/without results file"
+    today = _dt.now().strftime("%Y-%m-%d")
+    yday = (_dt.now() - _td(days=1)).strftime("%Y-%m-%d")
+    td = _Path(tempfile.mkdtemp(prefix="pin_b33_slate_"))
+    orig_results = esd.RESULTS_DIR
+    failures = []
+    try:
+        with_dir = td / "with"; with_dir.mkdir()
+        without_dir = td / "without"; without_dir.mkdir()
+        out_dir = td / "out"; out_dir.mkdir()
+        db = td / "t.db"
+
+        # Empty DB, no file: must not read as an off day.
+        conn = sqlite3.connect(str(db))
+        create_tables(conn)
+        esd.RESULTS_DIR = without_dir
+        if esd._no_games_date(conn) is not None:
+            failures.append("empty daily_picks inferred as no-games")
+        conn.execute(
+            "INSERT INTO daily_picks (date, batter_id, selected) VALUES (?, 1, 1)",
+            (yday,),
+        )
+        conn.commit()
+        conn.close()
+
+        payload = {"date": today, "no_games": True, "picks": [],
+                   "full_board": [], "mode": "no_games"}
+        picks_json = with_dir / f"picks_{today}.json"
+        picks_json.write_text(_json.dumps(payload), encoding="utf-8")
+        load_picks(picks_json, db)
+
+        conn = sqlite3.connect(str(db))
+        rows = conn.execute(
+            "SELECT date, no_games FROM slate_status").fetchall()
+        if rows != [(today, 1)]:
+            failures.append(f"slate_status rows={rows}, want [({today!r}, 1)]")
+
+        outs = {}
+        for label, rdir in (("with", with_dir), ("without", without_dir)):
+            esd.RESULTS_DIR = rdir
+            esd.export_slate_date(conn, out_dir)
+            d = _json.loads((out_dir / "slate_date.json").read_text("utf-8"))
+            outs[label] = (d.get("date"), d.get("no_games"))
+        if outs["with"] != outs["without"]:
+            failures.append(f"with={outs['with']} != without={outs['without']}")
+        if outs["without"] != (today, True):
+            failures.append(f"without file got {outs['without']}, want ({today!r}, True)")
+
+        # A later selected slate supersedes the no-games row.
+        conn.execute(
+            "INSERT INTO daily_picks (date, batter_id, selected) VALUES (?, 1, 1)",
+            ((_dt.now() + _td(days=1)).strftime("%Y-%m-%d"),),
+        )
+        conn.commit()
+        esd.RESULTS_DIR = without_dir
+        if esd._no_games_date(conn) is not None:
+            failures.append("no-games row older than newest picks still wins")
+        conn.close()
+    except Exception as e:
+        failures.append(f"raised {type(e).__name__}: {e}")
+    finally:
+        esd.RESULTS_DIR = orig_results
+        shutil.rmtree(td, ignore_errors=True)
+
+    if failures:
+        return Result(name, Result.HALT, "; ".join(failures))
+    return Result(name, Result.PASS,
+                  f"slate_date={outs['without'][0]} no_games=true both ways")
+
 
 def pin_b33_game_type_allowlist() -> Result:
     """B33: only standings-counting gameTypes are scorable.
@@ -5888,6 +5976,7 @@ PIN_TESTS: list[Callable[[], Result]] = [
     # 2026-08-21: B33 - "no games -> no picks" guard
     pin_b33_zero_game_slate_yields_zero_picks,
     pin_b33_schedule_error_raises_not_simulates,
+    pin_b33_slate_date_same_with_or_without_results_file,
     pin_b33_game_type_allowlist,
     pin_b33_get_schedule_drops_non_regular_season,
     # 2026-06-02: B26 — no stray DB + canonical anchor (path-hardening guard)
