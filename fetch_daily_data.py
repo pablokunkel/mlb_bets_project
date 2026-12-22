@@ -762,7 +762,10 @@ def _fetch_season_batting_splits(start_str: str, end_str: str) -> list:
         "sportId": 1,
         "sortStat": "homeRuns",
         "order": "desc",
-        "limit": 300,
+        # Must exceed the number of hitters with a plate appearance (~650 by
+        # July). At 300, sorted by HR, any regular with few homers looked
+        # absent this season and was scored on last year's July-September line.
+        "limit": 5000,
     }
     try:
         resp = requests.get(url, params=params, timeout=20)
