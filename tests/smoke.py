@@ -374,6 +374,34 @@ def pin_platoon_dampener_table() -> Result:
     )
 
 
+def pin_score_matchup_v2_rookie_bonus() -> Result:
+    """The archetype route gives the same rookie bonus as v1, capped at 100."""
+    from pitcher_profile import score_matchup_v2
+    from score_batters import ROOKIE_MATCHUP_BONUS
+
+    def score(pct, **extra):
+        return score_matchup_v2(
+            {"woba": 0.330}, {"name": "P", "ip": 50, **extra}, None, None,
+            slate_ctx={"active": True, "pitcher_pct": {"P": pct}},
+        )
+
+    failures = []
+    for pct in (10.0, 30.0, 60.0):  # both dampener bands, then neither
+        delta = score(pct, is_rookie=True) - score(pct)
+        if abs(delta - ROOKIE_MATCHUP_BONUS) > 0.11:
+            failures.append(f"vulnerability {pct}: delta {delta:.1f}")
+    capped = score_matchup_v2(
+        {"woba": 0.450}, {"name": "P", "ip": 50, "is_rookie": True}, None, None,
+        slate_ctx={"active": True, "pitcher_pct": {"P": 100.0},
+                   "team_total_pct": {"NYY": 100.0}}, batter_team="NYY",
+    )
+    if capped > 100:
+        failures.append(f"not capped: {capped}")
+    if failures:
+        return Result("score_matchup_v2 rookie bonus", Result.HALT, "; ".join(failures))
+    return Result(f"score_matchup_v2 rookie bonus = +{ROOKIE_MATCHUP_BONUS}", Result.PASS)
+
+
 def pin_score_matchup_rookie_bonus() -> Result:
     """Rookie pitcher (`is_rookie=True`) adds a +15 matchup bonus."""
     from score_batters import score_matchup, ROOKIE_MATCHUP_BONUS
@@ -6071,6 +6099,7 @@ PIN_TESTS: list[Callable[[], Result]] = [
     pin_score_matchup_no_data,
     pin_platoon_dampener_table,
     pin_score_matchup_rookie_bonus,
+    pin_score_matchup_v2_rookie_bonus,
     pin_compute_slate_context_empty,
     pin_compute_slate_context_skip_missing_pitcher,
     pin_compute_slate_context_two_signal_pitcher,
