@@ -747,10 +747,18 @@ def get_lineup(game_pk: int, date_str: str | None = None) -> dict:
     }
 
 
+class SeasonStatsError(RuntimeError):
+    """Season batting stats could not be fetched. Never score without them."""
+
+
+_SEASON_STATS_BACKOFF_S = (0, 5, 20)   # wait before attempts 1 / 2 / 3
+
+
 def _fetch_season_batting_splits(start_str: str, end_str: str) -> list:
     """
     Fetch batting stats from the MLB Stats API for a date range.
-    Returns the raw splits list, or [] on failure.
+    Returns the raw splits list ([] when the range has no games yet).
+    Raises SeasonStatsError once retries are exhausted.
     """
     url = f"{MLB_STATS_API}/stats"
     params = {
@@ -764,17 +772,21 @@ def _fetch_season_batting_splits(start_str: str, end_str: str) -> list:
         "order": "desc",
         "limit": 300,
     }
-    try:
-        resp = requests.get(url, params=params, timeout=20)
-        resp.raise_for_status()
-        data = resp.json()
-        stats_list = data.get("stats", [])
-        if not stats_list:
-            return []
-        return stats_list[0].get("splits", [])
-    except Exception as e:
-        print(f"  [TIERS] MLB Stats API batting stats failed ({start_str}–{end_str}): {e}")
-        return []
+    last_err: Exception | None = None
+    for backoff in _SEASON_STATS_BACKOFF_S:
+        if backoff:
+            time.sleep(backoff)
+        try:
+            resp = requests.get(url, params=params, timeout=20)
+            resp.raise_for_status()
+            stats_list = resp.json().get("stats", [])
+            return stats_list[0].get("splits", []) if stats_list else []
+        except Exception as e:
+            last_err = e
+            print(f"  [TIERS] MLB Stats API batting stats failed ({start_str}–{end_str}): {e}")
+    raise SeasonStatsError(
+        f"season batting stats unavailable ({start_str} to {end_str}): {last_err}"
+    ) from last_err
 
 
 # Full-name → abbreviation mapping (shared across tier-building helpers)
@@ -918,7 +930,8 @@ def build_live_tiers(
     that don't pass it get pre-B5 behavior (no current-season requirement).
     Real production callers should pass the set from today's `lineups`.
 
-    Returns {1: [...], 2: [...], 3: [...]} or None on failure.
+    Returns {1: [...], 2: [...], 3: [...]}, or None when fewer than 10
+    batters qualify. Raises SeasonStatsError when stats cannot be fetched.
     """
     season = int(date_str[:4])
     end_dt = datetime.strptime(date_str, "%Y-%m-%d")
@@ -930,6 +943,10 @@ def build_live_tiers(
 
     print(f"  [TIERS] Pulling {season} season stats: {cur_start_str} → {date_str}")
     cur_splits = _fetch_season_batting_splits(cur_start_str, date_str)
+    if not cur_splits and end_dt > opening_day_approx + timedelta(days=14):
+        # An empty answer mid-season is an outage. Continuing would score the
+        # whole board on last year's numbers.
+        raise SeasonStatsError(f"no {season} batting stats returned for {date_str}")
     cur_batters = _splits_to_batters(cur_splits)
     cur_by_id = {b["player_id"]: b for b in cur_batters}
 

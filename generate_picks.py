@@ -59,6 +59,7 @@ from fetch_daily_data import (
     get_roster,
     get_lineup,
     build_live_tiers,
+    SeasonStatsError,
     get_recent_game_log,
     get_recent_pitcher_game_log,
 )
@@ -123,7 +124,7 @@ MODE_NO_GAMES = "no_games"
 
 
 class SlateFetchError(RuntimeError):
-    """The slate could not be fetched (API error, bad payload, timeout).
+    """The slate or its season stats could not be fetched.
 
     Distinct from "there are no games today", which is a legitimate,
     zero-pick outcome rather than a failure. Raised by fetch_live_slate
@@ -1328,12 +1329,19 @@ def fetch_live_slate(
                 _pid = _p.get("player_id")
                 if _pid:
                     lineup_player_ids.add(_pid)
-    live_tiers = build_live_tiers(date_str, lineup_player_ids=lineup_player_ids)
-    if live_tiers:
-        tier_sizes = {t: len(v) for t, v in live_tiers.items()}
-        status.ok("Live Tier Build", f"T1={tier_sizes.get(1,0)} T2={tier_sizes.get(2,0)} T3={tier_sizes.get(3,0)}")
-    else:
-        status.fail("Live Tier Build", "Failed — falling back to hardcoded 2025 tiers")
+    # Same rule as B33: no current stats means no card. The old fallback to the
+    # hardcoded 2025 tiers published a full card of last year's numbers on
+    # 2026-08-23. Those tiers are for --offline only.
+    try:
+        live_tiers = build_live_tiers(date_str, lineup_player_ids=lineup_player_ids)
+    except SeasonStatsError as e:
+        status.fail("Live Tier Build", str(e))
+        raise SlateFetchError(f"Season batting stats failed for {date_str}: {e}") from e
+    if not live_tiers:
+        status.fail("Live Tier Build", "Too few qualified batters")
+        raise SlateFetchError(f"Too few qualified batters to build tiers for {date_str}")
+    tier_sizes = {t: len(v) for t, v in live_tiers.items()}
+    status.ok("Live Tier Build", f"T1={tier_sizes.get(1,0)} T2={tier_sizes.get(2,0)} T3={tier_sizes.get(3,0)}")
 
     # B7 (2026-05-25): roster-status lookup for the IL/scratch filter.
     # Populated by etl_morning Step 2.5. Empty {} when the table is absent
@@ -1410,8 +1418,7 @@ def score_live_slate(
     batch build filters Statcast HR events to before this date (PR 4
     backfill mode). Production callers pass None.
     """
-    # Use live tiers if available, otherwise fall back to hardcoded
-    active_tiers = slate.get("live_tiers") or ALL_TIERS
+    active_tiers = slate.get("live_tiers") or {}
 
     batter_lookup = get_all_batters_lookup()
     tier_batters = active_tiers.get(tier, [])
