@@ -3081,6 +3081,33 @@ def pin_score_weather_kwarg_none_safe() -> Result:
     )
 
 
+def pin_unranked_weather_is_neutral() -> Result:
+    """Domes and failed forecasts score the same as an average outdoor game."""
+    from score_batters import compute_slate_context, score_weather
+    real = {i: {"temperature_f": 60 + 5 * i, "wind_mph": 0, "wind_direction_deg": 0,
+                "humidity_pct": 50, "dome": False} for i in range(5)}
+    dome = {"temperature_f": 72, "wind_mph": 0, "wind_direction_deg": 0, "dome": True}
+    failed = {"temperature_f": 68, "wind_mph": 5, "wind_direction_deg": 0,
+              "dome": False, "_source": "api_failed_default"}
+    weather = {**real, 10: dome, 11: failed}
+    ctx = compute_slate_context([], weather, {}, None, {})
+    score = lambda g, hand="R": score_weather(weather[g], "Wrigley Field", hand, ctx, g)
+    mean_real = sum(score(g) for g in real) / len(real)
+    fails = []
+    if set(ctx["weather_pct"]) != set(real):
+        fails.append(f"ranked games {sorted(ctx['weather_pct'])}, want only real forecasts")
+    if abs(mean_real - 50) > 0.1:
+        fails.append(f"average outdoor game scores {mean_real:.1f}, want 50")
+    for label, g in (("dome", 10), ("failed forecast", 11)):
+        got = {score(g, h) for h in "LRS"} | {score_weather(weather[g], "Wrigley Field")}
+        if got != {50.0}:
+            fails.append(f"{label} scores {got}, want 50")
+    if fails:
+        return Result("unranked weather is neutral", Result.HALT, "; ".join(fails))
+    return Result("unranked weather is neutral", Result.PASS,
+                  "dome = failed forecast = average outdoor game = 50")
+
+
 def pin_score_matchup_kwarg_none_safe() -> Result:
     """B16: omitting slate_pitcher_vulnerability_pct and passing
     slate_pitcher_vulnerability_pct=None produce byte-identical results.
@@ -6026,6 +6053,7 @@ PIN_TESTS: list[Callable[[], Result]] = [
     # 2026-05-27: B16 — slate-pct kwargs + columns + backfill
     pin_score_park_kwarg_none_safe,
     pin_score_weather_kwarg_none_safe,
+    pin_unranked_weather_is_neutral,
     pin_score_matchup_kwarg_none_safe,
     pin_slate_pct_columns_exist,
     pin_backfill_slate_pct_idempotent,
