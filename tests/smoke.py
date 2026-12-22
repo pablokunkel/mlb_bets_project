@@ -967,6 +967,25 @@ def pin_splits_to_batters_resolves_bats() -> Result:
     return Result("B36 _splits_to_batters bats", Result.PASS, "L / S resolved, unknown -> R (logged)")
 
 
+def pin_team_maps_know_current_club_names() -> Result:
+    """Every club name the slate uses must resolve in the season-stats maps.
+
+    "Athletics" was missing, so A's hitters got team '???', never matched a
+    game, and were all scored on the untiered route.
+    """
+    import fetch_daily_data as fdd
+    from etl.etl_nightly import TEAM_NAME_TO_ABBREV
+    from generate_picks import TEAM_FULL_TO_ABBREV
+
+    bad = [f"{label}: {name} -> {table.get(name)}"
+           for label, table in (("tiers", fdd._TEAM_NAME_TO_ABBREV), ("nightly", TEAM_NAME_TO_ABBREV))
+           for name, abbrev in TEAM_FULL_TO_ABBREV.items() if table.get(name) != abbrev]
+    if bad:
+        return Result("team maps know every club name", Result.HALT, "; ".join(bad))
+    return Result("team maps know every club name", Result.PASS,
+                  f"{len(TEAM_FULL_TO_ABBREV)} names x 2 maps, incl. Athletics")
+
+
 # ---------------------------------------------------------------------------
 # Pitcher recency blend (added 2026-05-13)
 # ---------------------------------------------------------------------------
@@ -5771,6 +5790,7 @@ PIN_TESTS: list[Callable[[], Result]] = [
     # B36 (2026-09-07): real batter handedness
     pin_fetch_bat_sides_batches_and_caches,
     pin_splits_to_batters_resolves_bats,
+    pin_team_maps_know_current_club_names,
     # 2026-09-07: small-sample shrink on synthetic power inputs
     pin_small_sample_weight_table,
     pin_score_power_small_sample_shrinks_toward_neutral,
