@@ -380,6 +380,34 @@ def load_pitch_type_splits_lookup(date_str: str) -> dict[int, dict]:
         return {}
 
 
+def load_stored_forecasts(date_str: str) -> dict[int, dict]:
+    """{game_pk: weather} saved by etl_morning, usually minutes earlier.
+
+    Backs up get_weather when its own call fails. humidity_pct is only written
+    with a real forecast, so rows without it are defaults and are skipped.
+    """
+    if not DB_PATH.exists():
+        return {}
+    try:
+        import sqlite3
+        conn = sqlite3.connect(str(DB_PATH))
+        rows = conn.execute(
+            """SELECT game_pk, temperature_f, wind_mph, wind_dir_deg, humidity_pct
+               FROM daily_slate
+               WHERE date = ? AND COALESCE(dome, 0) = 0 AND humidity_pct IS NOT NULL""",
+            (date_str,),
+        ).fetchall()
+        conn.close()
+    except Exception as e:
+        print(f"  [WEATHER] Could not load stored forecasts ({e})")
+        return {}
+    return {
+        r[0]: {"temperature_f": r[1], "wind_mph": r[2], "wind_direction_deg": r[3],
+               "humidity_pct": r[4], "dome": False, "_source": "open_meteo_stored"}
+        for r in rows
+    }
+
+
 def load_rookie_pitcher_ids(pitcher_id_map: dict, threshold: int = 300) -> set[int]:
     """Identify pitchers with thin/no career Statcast data.
 
@@ -975,12 +1003,24 @@ def fetch_live_slate(
     weather_data = {}
     weather_ok = 0
     weather_fail = 0
+    weather_stored = 0
+    stored_forecasts = None
     for g in games:
         venue = g["venue"]
         game_time = g.get("game_time", "")
         try:
-            weather_data[g["game_pk"]] = get_weather(venue, game_time)
-            weather_ok += 1
+            wx = get_weather(venue, game_time)
+            if wx.get("_source") == "api_failed_default":
+                if stored_forecasts is None:
+                    stored_forecasts = load_stored_forecasts(date_str)
+                if g["game_pk"] in stored_forecasts:
+                    wx = stored_forecasts[g["game_pk"]]
+                    weather_stored += 1
+                else:
+                    weather_fail += 1
+            else:
+                weather_ok += 1
+            weather_data[g["game_pk"]] = wx
         except Exception:
             is_dome = venue in DOME_STADIUMS
             weather_data[g["game_pk"]] = {
@@ -992,9 +1032,12 @@ def fetch_live_slate(
             weather_fail += 1
 
     if weather_fail == 0:
-        status.ok("Weather (Open-Meteo)", f"{weather_ok}/{len(games)} games")
+        status.ok("Weather (Open-Meteo)", f"{weather_ok + weather_stored}/{len(games)} games")
     else:
-        status.warn("Weather (Open-Meteo)", f"{weather_ok} OK, {weather_fail} defaulted")
+        status.warn("Weather (Open-Meteo)",
+                    f"{weather_ok + weather_stored} OK, {weather_fail} defaulted")
+    if weather_stored:
+        print(f"  [WEATHER] {weather_stored} game(s) use the forecast saved by etl_morning")
 
     # ── Park factor matching ──────────────────────────────────────────
     # B35 (2026-08-21): resolve through the DB-backed read path

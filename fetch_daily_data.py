@@ -1143,6 +1143,11 @@ def _weather_archive_cache_set(venue: str, date_str: str, data: dict) -> None:
 _WEATHER_RETRYABLE_STATUSES = {429, 500, 502, 503, 504}
 # Sleep BEFORE attempt N. attempt 0 = no sleep. Total backoff budget 10s.
 _WEATHER_RETRY_BACKOFF_S = (0, 2, 8)
+# B14: on GitHub's runners the TLS handshake to Open-Meteo sometimes stalls
+# past the 5s connect cap ("Read timed out. (read timeout=5)" in the logs).
+# One session keeps the first good connection open for the rest of the slate
+# instead of risking a new handshake per venue.
+_WEATHER_SESSION = requests.Session()
 
 
 def get_weather(venue_name: str, game_time_iso: str) -> dict:
@@ -1162,6 +1167,8 @@ def get_weather(venue_name: str, game_time_iso: str) -> dict:
       - 'open_meteo'                forecast endpoint (present/future games)
       - 'open_meteo_archive'        archive endpoint (games older than ~5 days)
       - 'api_failed_default'        API call raised, neutral fallback
+    generate_picks replaces the last one with 'open_meteo_stored' when
+    etl_morning saved a forecast for the game.
 
     PR 3 (2026-05-21): for historical reconstruction (game_time_iso more
     than 5 days in the past), the function automatically routes to the
@@ -1230,7 +1237,7 @@ def get_weather(venue_name: str, game_time_iso: str) -> dict:
             if backoff:
                 time.sleep(backoff)
             try:
-                resp = requests.get(url, params=params, timeout=(5, 30))
+                resp = _WEATHER_SESSION.get(url, params=params, timeout=(5, 30))
                 if resp.status_code in _WEATHER_RETRYABLE_STATUSES:
                     last_err = requests.HTTPError(
                         f"HTTP {resp.status_code} (retryable)", response=resp,
