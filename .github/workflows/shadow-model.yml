@@ -1,0 +1,94 @@
+# =============================================================================
+# shadow-model.yml — scores the slate with the shadow model and files it in R2.
+#
+# Publishes nothing. It only reads hr_bets.db (for the live board to compare
+# with) and never pushes it, never commits, and writes only under shadow/ in the
+# R2 bucket. Runs after "Daily picks" finishes, so both models see the same
+# morning, and a failure here cannot reach the live card.
+#
+# First use: run it by hand once with bootstrap ticked. That downloads Statcast
+# from 2021 on and builds the season files (expect most of an hour). Each season is saved
+# as it finishes, so a failed bootstrap can simply be run again.
+#
+# Logs are public: the script prints counts and totals, never names.
+# See docs/shadow_model_2027.md.
+# =============================================================================
+
+name: Shadow model (silent)
+
+on:
+  workflow_run:
+    workflows: ["Daily picks (noon ET)"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      task:
+        description: What to run
+        type: choice
+        options: [score, bootstrap, report]
+        default: score
+
+concurrency:
+  group: shadow-model      # its own group: it must never hold up the live jobs
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  shadow:
+    runs-on: ubuntu-latest
+    if: github.repository == 'pablokunkel/mlb_bets_project'
+    timeout-minutes: 150
+    env:
+      TASK: ${{ inputs.task || 'score' }}
+      PYTHONUNBUFFERED: "1"
+      PYTHONUTF8: "1"
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      # Most of the winter there is nothing to score, so stop before installing anything.
+      - name: Check for regular-season games
+        id: games
+        shell: bash
+        run: |
+          set -euo pipefail
+          n=1
+          if [[ "$TASK" == "score" ]]; then
+            d=$(TZ=America/New_York date +%Y-%m-%d)
+            n=$(curl -fsS --retry 4 "https://statsapi.mlb.com/api/v1/schedule?sportId=1&gameType=R&date=$d" | python3 -c 'import json,sys; print(json.load(sys.stdin)["totalGames"])')
+          fi
+          echo "count=$n" >> "$GITHUB_OUTPUT"
+          echo "games: $n"
+
+      - name: Set up env + pull DB
+        if: steps.games.outputs.count != '0'
+        uses: ./.github/actions/setup-mlb-env
+        with:
+          r2-account-id: ${{ secrets.R2_ACCOUNT_ID }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          r2-bucket: ${{ secrets.R2_BUCKET }}
+          skip-db-pull: ${{ env.TASK != 'score' }}
+
+      - name: Run
+        if: steps.games.outputs.count != '0'
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          set -euo pipefail
+          pip install -r infra/requirements-shadow.txt
+          case "$TASK" in
+            bootstrap) python -m shadow.run_daily --bootstrap ;;
+            # Bring results up to yesterday first; the last day of a season has no later scoring run.
+            report)    python -m shadow.run_daily --bootstrap && python -m shadow.report ;;
+            *)         python -m shadow.run_daily ;;
+          esac
