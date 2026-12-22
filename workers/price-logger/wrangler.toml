@@ -1,0 +1,28 @@
+name = "dingersonly-price-logger"
+main = "src/index.js"
+compatibility_date = "2026-05-02"
+
+# Same account as workers/live-hr. Not a secret; see the note there.
+account_id = "a5aacdb089b643b16526e40d9974efd6"
+
+# Cron only. No public URL, because the logged prices may not be reshared.
+workers_dev = false
+preview_urls = false
+
+[triggers]
+crons = ["* * * * *"]
+
+# Needs the Workers Paid plan: comparing a full slate is expected to take more
+# than the free plan's 10 ms of computing per run.
+[limits]
+cpu_ms = 30000
+
+[observability]
+enabled = true
+
+# Private bucket used only for prices, apart from the picks database.
+[[r2_buckets]]
+binding = "PRICES"
+bucket_name = "mlb-hr-prices"
+
+# Secret, set once with `wrangler secret put PROPLINE_API_KEY`.

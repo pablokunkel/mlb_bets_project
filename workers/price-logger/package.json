@@ -1,0 +1,15 @@
+{
+  "name": "dingersonly-price-logger",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker that logs sportsbook home run prices to a private R2 bucket",
+  "scripts": {
+    "test": "node --test",
+    "deploy": "wrangler deploy --config wrangler.toml",
+    "tail": "wrangler tail --config wrangler.toml"
+  },
+  "devDependencies": {
+    "wrangler": "^4.87.0"
+  }
+}
