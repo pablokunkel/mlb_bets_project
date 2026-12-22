@@ -1416,17 +1416,13 @@ def score_live_slate(
     batter_lookup = get_all_batters_lookup()
     tier_batters = active_tiers.get(tier, [])
 
-    # Map team to game — index by both full name AND abbreviation
-    team_to_game = {}
+    # Map team to its games (two on a doubleheader day), by full name AND
+    # abbreviation
+    team_to_games: dict[str, list[dict]] = {}
     for g in slate["games"]:
-        team_to_game[g["home_team"]] = g
-        team_to_game[g["away_team"]] = g
-        home_abbrev = TEAM_FULL_TO_ABBREV.get(g["home_team"])
-        away_abbrev = TEAM_FULL_TO_ABBREV.get(g["away_team"])
-        if home_abbrev:
-            team_to_game[home_abbrev] = g
-        if away_abbrev:
-            team_to_game[away_abbrev] = g
+        for team_name in (g["home_team"], g["away_team"]):
+            for key in {team_name, TEAM_FULL_TO_ABBREV.get(team_name)} - {None}:
+                team_to_games.setdefault(key, []).append(g)
 
     # Build lineup lookups: player ID → batting order, last name → batting order
     # Also build confirmed sets for the eligibility filter.
@@ -1514,18 +1510,18 @@ def score_live_slate(
 
     # Pre-filter to batters who are actually playing today
     eligible_batters = []
+    batter_games = []
     for b in tier_batters:
         if b["name"] in EXCLUDED_PLAYERS:
             continue
         batter_team = b.get("team", "")
-        game = team_to_game.get(batter_team)
-        if not game:
-            full = TEAM_ABBREV_TO_FULL.get(batter_team)
-            if full:
-                game = team_to_game.get(full)
-        if not game:
-            continue
+        games = (team_to_games.get(batter_team)
+                 or team_to_games.get(TEAM_ABBREV_TO_FULL.get(batter_team))
+                 or [])
+        # Copy per game: lineup source and status are stamped on the dict below.
+        batter_games.extend((dict(b), game) for game in games)
 
+    for b, game in batter_games:
         gpk = game["game_pk"]
         player_id = b.get("player_id", hash(b["name"]) % 1_000_000)
         last_name = b["name"].split()[-1].lower().strip()
@@ -1580,7 +1576,8 @@ def score_live_slate(
     # Batch-fetch game logs for all eligible batters. as_of_date forwards
     # the backfill cutoff so the Form windows exclude games on/after the
     # reconstructed date (look-ahead guard).
-    player_id_list = [(b["name"], pid) for b, _, pid, _ in eligible_batters]
+    player_id_list = list(dict.fromkeys(
+        (b["name"], pid) for b, _, pid, _ in eligible_batters))
     game_logs = fetch_form_data_batch(player_id_list, season, as_of_date=as_of_date)
     log_hit = sum(1 for _, _, pid, _ in eligible_batters if pid in game_logs)
     print(f"  [FORM] Fetched game logs for {log_hit}/{len(eligible_batters)} "
@@ -1944,7 +1941,8 @@ def score_untiered_starters(
 
     # Batch fetch game logs (recent form data). as_of_date forwards the
     # backfill cutoff (look-ahead guard) — same as the tiered path.
-    player_id_list = [(s[0]["name"], s[0]["player_id"]) for s in stubs]
+    player_id_list = list(dict.fromkeys(
+        (s[0]["name"], s[0]["player_id"]) for s in stubs))
     try:
         game_logs = fetch_form_data_batch(player_id_list, season, as_of_date=as_of_date)
     except Exception as e:
@@ -2191,6 +2189,26 @@ def simulate_slate(date_str, tier, config_name, rng, pf, slate_ctx: dict | None 
 # Card generation — works for both live and offline
 # ---------------------------------------------------------------------------
 
+def one_game_per_batter(board: list[dict]) -> list[dict]:
+    """Keep one row per batter on a doubleheader day, in board order.
+
+    pick_inputs is keyed (date, batter_id) and every outcomes join uses the
+    same pair, so a second row would overwrite or double-count the first.
+    Keeps the selected game, else one he starts, else the higher composite.
+    """
+    def rank(row):
+        bo = row.get("batting_order")
+        starts = isinstance(bo, int) and 1 <= bo <= 9
+        return bool(row.get("selected")), starts, row["composite"]
+
+    best: dict = {}
+    for row in board:
+        key = row.get("player_id") or row["name"]
+        if key not in best or rank(row) > rank(best[key]):
+            best[key] = row
+    return [r for r in board if best[r.get("player_id") or r["name"]] is r]
+
+
 def generate_card(date_str, combo=(3, 2, 3), force_offline=False, *, as_of_date: str | None = None):
     """
     Generate the full 8-pick card with tier blending.
@@ -2413,6 +2431,9 @@ def generate_card(date_str, combo=(3, 2, 3), force_offline=False, *, as_of_date:
 
     # Sort card by composite descending (best pick first)
     card.sort(key=lambda x: -x["composite"])
+
+    if live_slate:
+        full_board = one_game_per_batter(full_board)
 
     # Sort full board by composite descending (across all tiers)
     full_board.sort(key=lambda x: x["composite"], reverse=True)

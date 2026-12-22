@@ -2048,6 +2048,60 @@ def pin_b7_fetch_team_roster_status_parses_payload() -> Result:
     return Result("B7 fetch_team_roster_status", Result.HALT, "; ".join(failures))
 
 
+def pin_doubleheader_scores_both_games() -> Result:
+    """A tiered batter is scored in both games of a doubleheader, and the
+    board keeps one row for him: the selected game, else one he starts, else
+    the higher composite."""
+    import generate_picks as gp
+
+    def game(pk, pitcher):
+        return {"game_pk": pk, "home_team": "New York Yankees",
+                "away_team": "Boston Red Sox", "venue": "Yankee Stadium",
+                "away_pitcher_name": pitcher, "home_pitcher_name": "TBD"}
+
+    def lineup(pid):
+        return {"home": [{"player_id": pid, "name": "X", "lineup_source": f"src{pid}"}],
+                "away": []}
+
+    slate = {
+        "games": [game(1, "Ace"), game(2, "Gopher")],
+        "lineups": {1: lineup(10), 2: lineup(11)},
+        "live_tiers": {1: [{"name": "Test Batter", "team": "NYY", "player_id": 10}]},
+        "pitchers": {}, "weather": {},
+    }
+    orig = gp.fetch_form_data_batch
+    asked = []
+    gp.fetch_form_data_batch = lambda ids, *a, **k: asked.extend(ids) or {}
+    try:
+        rows = gp.score_live_slate(slate, "2026-08-01", 1, "default",
+                                   gp.load_park_factors_for_scoring())
+    finally:
+        gp.fetch_form_data_batch = orig
+
+    failures = []
+    got = {r["game_pk"]: (r["opp_pitcher"], r["batting_order"]) for r in rows}
+    if got != {1: ("Ace", 1), 2: ("Gopher", "bench")}:
+        failures.append(f"scored {got}")
+    if len(asked) != 1:
+        failures.append(f"game log requested {len(asked)} times")
+
+    def row(pk, comp, bo, sel=False):
+        return {"player_id": 10, "name": "T", "game_pk": pk, "composite": comp,
+                "batting_order": bo, "selected": sel}
+
+    for label, board, want in (
+        ("higher composite", [row(1, 60, 3), row(2, 50, 3)], 1),
+        ("started game first", [row(1, 60, "bench"), row(2, 50, 3)], 2),
+        ("selected first", [row(1, 60, 3), row(2, 50, 3, True)], 2),
+    ):
+        kept = [r["game_pk"] for r in gp.one_game_per_batter(board)]
+        if kept != [want]:
+            failures.append(f"{label}: kept {kept}, want [{want}]")
+    if failures:
+        return Result("doubleheader scores both games", Result.HALT, "; ".join(failures))
+    return Result("doubleheader scores both games", Result.PASS)
+
+
 def pin_b7_generate_card_filter_skips_il_row() -> Result:
     """B7: generate_card's top-8 cut sets selected=False on is_likely_out=1
     rows but keeps them on the full_board.
@@ -5823,6 +5877,7 @@ PIN_TESTS: list[Callable[[], Result]] = [
     pin_b7_daily_player_status_table_exists,
     pin_b7_fetch_team_roster_status_parses_payload,
     pin_b7_generate_card_filter_skips_il_row,
+    pin_doubleheader_scores_both_games,
     pin_b7_etl_step_2_5_idempotent,
     pin_b7_load_player_status_lookup_signature,
     # 2026-05-25: Phase 1 — pitch-type archetype matchup sub-signal scaffolding
