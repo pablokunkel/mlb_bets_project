@@ -36,6 +36,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).parent))
 
 from etl.db import DB_PATH, RESULTS_DIR  # single anchor (B26)
+from revalidate_picks import classify_status
 from etl.compute_park_factors import (  # B35: DB-backed park factor read path
     load_park_factors_for_scoring,
     report_slate_park_coverage,
@@ -943,6 +944,22 @@ def fetch_live_slate(
     EXCLUDED_GAME_STATUSES = {"Postponed", "Cancelled", "Suspended"}
     excluded = [g for g in games if g.get("status") in EXCLUDED_GAME_STATUSES]
     games = [g for g in games if g.get("status") not in EXCLUDED_GAME_STATUSES]
+
+    # A game that has started can't be picked, and MLB's season stats and game
+    # logs already include it, so scoring it leaks the result. A date before
+    # today is a deliberate replay, where every game has started: leave it.
+    if not is_backfill and date_str >= today_str:
+        started = [g for g in games if classify_status(g.get("status")) == "started"]
+        if started:
+            games = [g for g in games if g not in started]
+            excluded += started
+            if not games:
+                # Not an off day. Raising keeps the published card up.
+                status.fail("MLB Schedule API", "Every game has already started")
+                raise SlateFetchError(
+                    f"every game on {date_str} has already started; "
+                    f"keeping the published card"
+                )
 
     if excluded:
         labels = ", ".join(
