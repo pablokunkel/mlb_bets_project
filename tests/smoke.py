@@ -4991,6 +4991,48 @@ def pin_b33_get_schedule_drops_non_regular_season() -> Result:
     )
 
 
+def pin_season_splits_not_truncated() -> Result:
+    """A regular with few HR must be scored on this season, not last season.
+
+    The season pull used to stop at the top 300 hitters by HR, so anyone
+    below the cut looked absent this year and fell through to the prior-
+    season line. Fake API: 400 hitters, honours `limit`.
+    """
+    import fetch_daily_data as fdd
+
+    def _split(pid, hr, slg):
+        return {"player": {"id": pid, "fullName": f"P{pid}", "batSide": {"code": "R"}},
+                "team": {"abbreviation": "NYY"},
+                "stat": {"homeRuns": hr, "atBats": 300, "plateAppearances": 330,
+                         "gamesPlayed": 80, "avg": ".250", "slg": slg, "obp": ".320"}}
+
+    current = [_split(1000 + i, 401 - i, ".400") for i in range(1, 401)]
+    prior = [_split(1400, 20, ".600")]          # last year's line for the 400th hitter
+
+    class _FakeResp:
+        def __init__(self, splits, limit):
+            self._d = {"stats": [{"totalSplits": len(splits), "splits": splits[:limit]}]}
+        def raise_for_status(self): pass
+        def json(self): return self._d
+
+    def _fake_get(url, params=None, timeout=None, **kw):
+        is_current = params["startDate"].startswith("2026")
+        return _FakeResp(current if is_current else prior, params["limit"])
+
+    orig_get = fdd.requests.get
+    fdd.requests.get = _fake_get
+    try:
+        tiers = fdd.build_live_tiers("2026-07-01", t1_pct=1.0)
+    finally:
+        fdd.requests.get = orig_get
+    row = next((b for t in (tiers or {}).values() for b in t if b["player_id"] == 1400), None)
+    if row is None or row["hr"] != 1 or row["iso"] != 0.150:
+        return Result("season stats cover every hitter", Result.HALT,
+                      f"400th hitter by HR scored on {row and (row['hr'], row['iso'])}, want (1, 0.15)")
+    return Result("season stats cover every hitter", Result.PASS,
+                  "400th hitter by HR uses this season's line")
+
+
 def pin_hr_prop_odds_table_exists() -> Result:
     """B34: create_tables makes hr_prop_odds, keyed so snapshots don't collide.
 
@@ -5890,6 +5932,7 @@ PIN_TESTS: list[Callable[[], Result]] = [
     pin_b33_schedule_error_raises_not_simulates,
     pin_b33_game_type_allowlist,
     pin_b33_get_schedule_drops_non_regular_season,
+    pin_season_splits_not_truncated,
     # 2026-06-02: B26 — no stray DB + canonical anchor (path-hardening guard)
     pin_no_stray_db_and_canonical_anchor,
     # 2026-08-21: B34 — HR prop odds capture (schema + matching + fail-soft)
