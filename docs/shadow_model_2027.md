@@ -36,7 +36,7 @@ Workflow logs are public, so they show counts and totals, never names.
 
 ## The test, fixed before opening day
 
-Proposed rule; Pablo can change it any time before the first filed day.
+Agreed by Pablo on 2026-12-22. It must not change once the first day is filed.
 
 - **Measure:** daily ranking. For each day, how often a hitter who homered was ranked above one who did not
   (AUC), pooled over days, shadow minus live. Only hitters scored by both who batted.
