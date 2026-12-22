@@ -446,6 +446,39 @@ def pin_compute_slate_context_two_signal_pitcher() -> Result:
     )
 
 
+def pin_missing_pitcher_inputs_rank_as_average() -> Result:
+    """Missing or default data must land mid-slate, not with the aces."""
+    from score_batters import LEAGUE_AVG_PITCHER, compute_slate_context
+
+    def arm(hr9, era, hh, k9, ev=92.8, **kw):
+        return {"hr_per_9": hr9, "era": era, "hard_hit_pct_allowed": hh, "k_per_9": k9,
+                "fb_pct_allowed": ev, "ip": 100, **kw}
+
+    base = {f"ace{i}": arm(0.7, 2.6, 28, 10.5) for i in range(5)}
+    base |= {f"bad{i}": arm(1.8, 5.4, 41, 6.5) for i in range(5)}
+    average = {
+        "no_reading": arm(1.2, 4.0, 35, 8.0, ev=None),
+        "league_default": dict(LEAGUE_AVG_PITCHER),
+        "legacy_35": arm(1.2, 4.0, 35, 8.0, ev=35),
+        "no_era": arm(1.2, None, 35, 8.0),
+        "low_ip": arm(1.2, 4.0, 35, 8.0, ip=5),
+    }
+    fails = []
+    for name, p in average.items():
+        pct = compute_slate_context([], {}, {**base, name: p}, None, {})["pitcher_pct"][name]
+        if abs(pct - 50) > 0.1:
+            fails.append(f"{name} ranks at {pct:.0f}, want 50")
+    # A real zero is a measurement, not missing data.
+    pct = compute_slate_context([], {}, {**base, "zero_hr": arm(0.0, 4.0, 35, 8.0)},
+                                None, {})["pitcher_pct"]["zero_hr"]
+    if pct >= 50:
+        fails.append(f"0.0 HR/9 ranks at {pct:.0f}, want below 50")
+    if fails:
+        return Result("missing pitcher inputs rank as average", Result.HALT, "; ".join(fails))
+    return Result("missing pitcher inputs rank as average", Result.PASS,
+                  "no reading / default / legacy 35 / no ERA / low IP all rank 50")
+
+
 def pin_shrink_to_career_basic() -> Result:
     """Bayesian shrinkage formula: (n*current + k*career) / (n + k)."""
     from score_batters import shrink_to_career
@@ -5821,6 +5854,7 @@ PIN_TESTS: list[Callable[[], Result]] = [
     pin_compute_slate_context_empty,
     pin_compute_slate_context_skip_missing_pitcher,
     pin_compute_slate_context_two_signal_pitcher,
+    pin_missing_pitcher_inputs_rank_as_average,
     pin_shrink_to_career_basic,
     pin_shrink_to_career_no_career_pass_through,
     pin_shrink_to_career_huge_sample_barely_shrinks,

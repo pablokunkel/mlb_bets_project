@@ -1135,7 +1135,7 @@ def fetch_live_slate(
         if n_with_fb > 0:
             status.ok("Pitcher FB% Allowed", f"{n_with_fb}/{len(pitcher_lookup)} via bulk Savant")
         else:
-            status.warn("Pitcher FB% Allowed", "0 starters — vulnerability falls back to league avg")
+            status.warn("Pitcher FB% Allowed", "0 starters — term scored as league average")
     except Exception as e:
         status.warn("Pitcher FB% Allowed", f"Bulk fetch failed: {e}")
 
