@@ -67,6 +67,7 @@ TEAM_NAME_TO_ABBREV = {
     "Miami Marlins": "MIA", "Milwaukee Brewers": "MIL",
     "Minnesota Twins": "MIN", "New York Mets": "NYM",
     "New York Yankees": "NYY", "Oakland Athletics": "OAK",
+    "Athletics": "OAK",   # the API's name for the club since the Sacramento move
     "Philadelphia Phillies": "PHI", "Pittsburgh Pirates": "PIT",
     "San Diego Padres": "SD", "San Francisco Giants": "SF",
     "Seattle Mariners": "SEA", "St. Louis Cardinals": "STL",
