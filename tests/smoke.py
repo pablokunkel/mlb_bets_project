@@ -5712,6 +5712,29 @@ def pin_park_factor_read_path_resolution() -> Result:
                   "blended > curated > hardcoded; PK migration keeps rows; missing DB fail-soft")
 
 
+def pin_wind_uses_real_park_directions() -> Result:
+    """Wind toward the outfield must help and wind toward home must hurt.
+
+    Compass bearings from home plate to center field, from MLB venue data, at
+    parks where the old hand-entered table was off by 99 to 152 degrees.
+    """
+    from etl.wind_utils import wind_helping_factor
+    from score_batters import score_wind
+    fails = []
+    for venue, cf in (("Guaranteed Rate Field", 127), ("Target Field", 129), ("Truist Park", 145),
+                      ("Oracle Park", 85), ("Great American Ball Park", 122),
+                      ("Busch Stadium", 62), ("Citi Field", 13)):
+        out_from, in_from = (cf + 180) % 360, cf
+        s_out, s_in = (score_wind(15, d, venue, "S") for d in (out_from, in_from))
+        if not (s_out > 60 and s_in < 40):
+            fails.append(f"{venue}: out={s_out:.0f} in={s_in:.0f}")
+        if not (wind_helping_factor(15, out_from, venue) > 14):
+            fails.append(f"{venue}: helping factor")
+    if fails:
+        return Result("wind uses real park directions", Result.HALT, "; ".join(fails))
+    return Result("wind uses real park directions", Result.PASS, "7 parks, out > 60 and in < 40")
+
+
 def pin_geo_tables_cover_temp_venues() -> Result:
     """Audit P3-9: Sutter Health Park, Las Vegas Ballpark, Field of Dreams must
     be present in park_factors_seed, VENUE_COORDS, VENUE_TZ and PARK_CF_BEARING,
@@ -5738,6 +5761,7 @@ def pin_geo_tables_cover_temp_venues() -> Result:
 PIN_TESTS: list[Callable[[], Result]] = [
     pin_park_factor_blend_math,
     pin_park_factor_read_path_resolution,
+    pin_wind_uses_real_park_directions,
     pin_geo_tables_cover_temp_venues,
     pin_score_power_empty,
     pin_score_power_all_zero,

@@ -57,48 +57,52 @@ for _cfg in WEIGHT_CONFIGS.values():
 # ---------------------------------------------------------------------------
 # Park orientation data — compass bearing from home plate to center field.
 # Used to compute whether wind is blowing out, in, or crosswind.
-# Bearings are approximate degrees from true north.
+# Degrees from true north, rounded from `location.azimuthAngle` in MLB's own
+# venue data (pulled 2026-12-22):
+#   https://statsapi.mlb.com/api/v1/venues?venueIds=<id>&hydrate=location
+# The earlier hand-entered table was off by more than 45 degrees at 12 of the
+# 22 open-air parks, which often scored wind blowing in as blowing out.
+# MLB publishes no angle for Las Vegas Ballpark or Field of Dreams.
 # ---------------------------------------------------------------------------
 
 PARK_CF_BEARING = {
-    "Angel Stadium":                50,
-    "Busch Stadium":                180,
-    "Chase Field":                  15,
-    "Citi Field":                   112,
-    "Citizens Bank Park":           68,
-    "Comerica Park":                110,
-    "Coors Field":                  68,
-    "Dodger Stadium":               0,
-    "Fenway Park":                  68,
-    "Globe Life Field":             18,
-    "Great American Ball Park":     0,
-    "Guaranteed Rate Field":        335,
-    "Kauffman Stadium":             10,
-    "loanDepot park":               0,
-    "Minute Maid Park":             352,
-    "Nationals Park":               340,
-    "Oakland Coliseum":             308,
-    "Oracle Park":                  225,
-    "Oriole Park at Camden Yards":  352,
-    "Petco Park":                   340,
-    "PNC Park":                     45,
-    "Progressive Field":            10,
-    "Rogers Centre":                0,
-    "T-Mobile Park":                0,
-    "Target Field":                 345,
-    "Tropicana Field":              0,    # dome
-    "Truist Park":                  2,
-    "Wrigley Field":                68,
-    "Yankee Stadium":               18,
-    "American Family Field":        0,    # retractable
-    # B35 / audit P3-9 + LOW-5. Sutter: park is oriented to the northeast
-    # (sun rises behind RF, sets behind the LF corner — Itinerant Fan
-    # stadium guide); the old 340 (NNW) was wrong. Las Vegas: home plate
+    "Angel Stadium":                44,
+    "Busch Stadium":                62,
+    "Chase Field":                  0,
+    "Citi Field":                   13,
+    "Citizens Bank Park":           9,
+    "Comerica Park":                150,
+    "Coors Field":                  4,
+    "Dodger Stadium":               26,
+    "Fenway Park":                  45,
+    "Globe Life Field":             30,
+    "Great American Ball Park":     122,
+    "Guaranteed Rate Field":        127,
+    "Kauffman Stadium":             46,
+    "loanDepot park":               128,
+    "Minute Maid Park":             343,
+    "Nationals Park":               28,
+    "Oakland Coliseum":             55,
+    "Oracle Park":                  85,
+    "Oriole Park at Camden Yards":  31,
+    "Petco Park":                   0,
+    "PNC Park":                     116,
+    "Progressive Field":            0,
+    "Rogers Centre":                345,
+    "T-Mobile Park":                49,
+    "Target Field":                 129,
+    "Tropicana Field":              359,    # dome
+    "Truist Park":                  145,
+    "Wrigley Field":                37,
+    "Yankee Stadium":               75,
+    "American Family Field":        129,    # retractable
+    # B35 / audit P3-9 + LOW-5, for the two venues without an MLB angle.
+    # Las Vegas: home plate
     # faces northeast, sun rises over CF (Shaded Seats guide). Field of
     # Dreams: the movie site sits beyond the RF wall (windows in the RF
     # wall face it — Wikipedia); MLB field is W/NW of the movie field, so
     # RF ~ESE and CF ~ENE.
-    "Sutter Health Park":           45,
+    "Sutter Health Park":           46,
     "Las Vegas Ballpark":           50,
     "Field of Dreams":              60,
 }
