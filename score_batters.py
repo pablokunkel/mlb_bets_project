@@ -159,6 +159,66 @@ def percentile_rank_dict(values_by_key: dict) -> dict:
 # Slate context — pre-computed within-slate percentile rankings
 # ---------------------------------------------------------------------------
 
+# League means and raw-point weights for the slate pitcher ranking.
+#
+# `fb_pct_allowed` is NOT a percentage. Its source, Savant's `fbld` column, is
+# the average exit velocity (mph) allowed on fly balls and line drives; the key
+# keeps its old name because it is persisted to pick_inputs. 2026 pitcher
+# median 92.8 mph. The term used to be centred at 35 as if it were FB%, which
+# handed about +46 points to every pitcher who had the reading and ranked the
+# pitchers without it as aces.
+LEAGUE_MEAN_FBLD_EV = 92.8
+_FBLD_EV_FLOOR_MPH = 60.0   # below this it is a legacy FB% or default, not mph
+PITCHER_VULN_TERMS = {
+    # key:                  (league mean, points per unit)
+    "hr_per_9":             (1.2, 30.0),
+    "era":                  (4.0, 5.0),
+    "hard_hit_pct_allowed": (35.0, 0.6),
+    "k_per_9":              (8.0, -2.0),
+    "fb_pct_allowed":       (LEAGUE_MEAN_FBLD_EV, 0.8),
+}
+
+
+def pitcher_vulnerability_raw(p: dict) -> float | None:
+    """Raw vulnerability in points above (+) or below (-) a league-average arm.
+
+    A missing input contributes 0, meaning league average, so missing data can
+    never make a pitcher look like an ace or a target. Returns None with fewer
+    than two measured inputs; score_matchup then takes its v1 fallback.
+    """
+    from pitcher_profile import effective_hr9, effective_era, effective_k9
+
+    # Season + recent (21d) blend, 2026-05-13 / B4.
+    starts = p.get("recent_starts_21d")
+    values = {
+        "hr_per_9": effective_hr9(p.get("hr_per_9"), p.get("recent_hr9_21d"), starts),
+        "era": effective_era(p.get("era"), p.get("recent_era_21d"), starts),
+        "hard_hit_pct_allowed": p.get("hard_hit_pct_allowed") or None,
+        "k_per_9": effective_k9(p.get("k_per_9"), p.get("recent_k9_21d"), starts),
+        "fb_pct_allowed": p.get("fb_pct_allowed"),
+    }
+    # The blends return None for a season value of exactly 0.0. That is a real
+    # reading (no homers allowed yet), not missing data.
+    for k in ("hr_per_9", "era", "k_per_9"):
+        if values[k] is None:
+            values[k] = p.get(k)
+    ev = values["fb_pct_allowed"]
+    if ev is not None and ev < _FBLD_EV_FLOOR_MPH:
+        values["fb_pct_allowed"] = None
+
+    measured = {k: v for k, v in values.items() if v is not None}
+    if len(measured) < 2:
+        return None
+    raw = sum((v - PITCHER_VULN_TERMS[k][0]) * PITCHER_VULN_TERMS[k][1]
+              for k, v in measured.items())
+
+    # Low-IP pull toward league average (0 on this scale).
+    ip = p.get("ip")
+    if ip is not None and 0 < ip < 10:
+        raw /= 3.0
+    return raw
+
+
 def compute_slate_context(
     games: list,
     weather_by_gpk: dict,
@@ -234,87 +294,13 @@ def compute_slate_context(
         game_weather_q[gpk] = temp + wind * 0.5 + humidity * 0.05
     weather_pct = percentile_rank_dict(game_weather_q)
 
-    # Pitcher vulnerability: HR/9-driven raw vulnerability, no caps.
-    # Now includes fly-ball% allowed: FB pitchers give up more HRs at the
-    # same HR/9 (deeper carry on fly balls means more leave the yard).
-    # League-average FB% allowed ~35; elite GB pitchers ~25; FB pitchers ~45.
-    #
-    # 2026-05-02 fix (audit HIGH #3): was using `or 1.2`/`or 4.0`/`or 35`
-    # league-mean fill. That made a pitcher with a partial MLB-API response
-    # (everything fetched but fb_pct_allowed missing) score as if that
-    # signal had been measured at league mean. Worse, the `or X` after
-    # `.get(..., X)` re-applied the default whenever the value was 0
-    # (truthy-tested), so a real GB pitcher with low FB% got bumped up to
-    # league avg. There was no provenance flag distinguishing measured 1.2
-    # HR/9 from a missing-data fallback. Now: skip-on-missing per input;
-    # build raw from only what's measured; pitchers with <2 signals are
-    # skipped from pitcher_pct entirely so score_matchup falls through to
-    # the v1 path (which is also fixed below).
-    # Lazy import to keep the module-load graph simple (mirrors the
-    # `from pitcher_profile import score_matchup_v2` pattern at line 995).
-    from pitcher_profile import effective_hr9, effective_era, effective_k9
-
+    # Pitcher vulnerability: HR/9-driven, no caps. Pitchers with fewer than two
+    # measured inputs stay out of the ranking (score_matchup's v1 path).
     pitcher_vuln_raw = {}
     for pname, p in (pitcher_stats_by_name or {}).items():
-        if not p:
-            continue
-
-        components = []
-        # 2026-05-13: blend season + recent (21d) HR/9. The percentile rank
-        # below then orders pitchers by their blended vulnerability — fixes
-        # the "season HR/9 lags recent collapse" gap that left Brady Singer
-        # ranked below Mikolas on the 2026-05-12 slate.
-        # B4 (2026-05-21): same blend for ERA + K/9 when recent values
-        # arrive — keeps the whole pitcher pipeline on consistent windows.
-        hr9 = effective_hr9(
-            p.get("hr_per_9"),
-            p.get("recent_hr9_21d"),
-            p.get("recent_starts_21d"),
-        )
-        if hr9 is not None and hr9 > 0:
-            components.append(hr9 * 30.0)
-        era = effective_era(
-            p.get("era"),
-            p.get("recent_era_21d"),
-            p.get("recent_starts_21d"),
-        )
-        if era is not None and era > 0:
-            components.append(era * 5.0)
-        hh = p.get("hard_hit_pct_allowed")
-        if hh is not None and hh > 0:
-            components.append(hh * 0.6)
-        k9 = effective_k9(
-            p.get("k_per_9"),
-            p.get("recent_k9_21d"),
-            p.get("recent_starts_21d"),
-        )
-        if k9 is not None and k9 > 0:
-            components.append(-k9 * 2.0)
-        fb_pct_allowed = p.get("fb_pct_allowed")
-        if fb_pct_allowed is not None:
-            # FB% is centered at 35 (league avg). Real 0% is impossible
-            # for a starter, so None-only check is sufficient here.
-            components.append((fb_pct_allowed - 35) * 0.8)
-
-        if len(components) < 2:
-            continue   # not enough signal — let v1 fallback handle this pitcher
-
-        raw = sum(components)
-
-        # Low-IP pull-toward-neutral when IP is genuinely measured + low.
-        # Use a league baseline computed from the SAME components measured
-        # (apples-to-apples) rather than the original all-component baseline.
-        ip = p.get("ip")
-        if ip is not None and 0 < ip < 10:
-            league = 0.0
-            if hr9 is not None and hr9 > 0:               league += 1.2 * 30.0
-            if era is not None and era > 0:               league += 4.0 * 5.0
-            if hh is not None and hh > 0:                 league += 35 * 0.6
-            if k9 is not None and k9 > 0:                 league += -8.0 * 2.0
-            # fb_pct contribution at league mean = 0 (centered at 35), no add
-            raw = (raw + league * 2) / 3.0
-
-        pitcher_vuln_raw[pname] = raw
+        raw = pitcher_vulnerability_raw(p) if p else None
+        if raw is not None:
+            pitcher_vuln_raw[pname] = raw
     pitcher_pct = percentile_rank_dict(pitcher_vuln_raw)
 
     # Vegas implied team totals: percentile within today's slate AND the
@@ -481,7 +467,7 @@ LEAGUE_AVG_PITCHER = {
     "era": 4.0,
     "hard_hit_pct_allowed": 35,
     "k_per_9": 8.0,
-    "fb_pct_allowed": 35,
+    "fb_pct_allowed": LEAGUE_MEAN_FBLD_EV,   # mph, see PITCHER_VULN_TERMS
     "throws": "R",
     "_source": "league_avg_default",
 }
