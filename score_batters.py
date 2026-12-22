@@ -222,13 +222,15 @@ def compute_slate_context(
         if not w:
             continue
         if w.get("dome", False):
-            game_weather_q[gpk] = 50.0
+            # Not ranked: score_weather returns a flat 50. Ranking domes at a
+            # raw 50 (outdoor games run ~80) filled the bottom ranks and
+            # pushed the outdoor average to ~59, so 50 stopped being neutral.
             continue
         temp = w.get("temperature_f")
         wind = w.get("wind_mph")
         humidity = w.get("humidity_pct")
         if temp is None or wind is None or humidity is None:
-            # Skip — game falls through to neutral in score_weather.
+            # No real forecast: score_weather returns a neutral 50.
             # Don't pollute the percentile rank with a partial signal.
             continue
         game_weather_q[gpk] = temp + wind * 0.5 + humidity * 0.05
@@ -1547,6 +1549,12 @@ def score_weather(
     ):
         base_pct = slate_ctx["weather_pct"][game_pk]
         return base_pct * 0.60 + wind_score * 0.40
+
+    # Failed or missing forecast. get_weather's placeholder (68F, 5 mph from
+    # due north) carries no humidity; scoring it invents a wind direction.
+    if any(weather.get(k) is None
+           for k in ("temperature_f", "wind_mph", "humidity_pct")):
+        return 50.0
 
     # Fallback: fixed-anchor blend
     temp = weather.get("temperature_f", 68)

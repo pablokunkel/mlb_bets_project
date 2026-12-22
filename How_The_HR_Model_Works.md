@@ -175,7 +175,7 @@ Weight history: the v1 regression refit pushed form's weight from ~0.15 to ~0.28
 
 "Is the weather helping or hurting HRs today?"
 
-Domes return a flat neutral score (50). Outdoor games combine three signals:
+Domes, and games whose forecast could not be fetched, return a flat neutral score (50) and are left out of the within-slate ranking. Outdoor games combine three signals:
 
 **Temperature.** Piecewise curve calibrated to MLB HR/temperature data. Below 50°F: cold dense air kills carry (score 25 or worse). 68°F is neutral (50). 85°F is a real boost (72). 95°F+ is the kind of heat that turns warning track outs into souvenirs (88+).
 
