@@ -4955,6 +4955,71 @@ def pin_b33_schedule_error_raises_not_simulates() -> Result:
         gp.get_schedule = original
 
 
+def pin_season_stats_failure_publishes_nothing() -> Result:
+    """No season stats -> SlateFetchError, never the hardcoded 2025 tiers.
+
+    Three outages: the API errors, it answers 200 with nothing mid-season, and
+    only the current-season call fails while last year's succeeds.
+    """
+    import fetch_daily_data as fdd
+    import generate_picks as gp
+
+    game = {"game_pk": 1, "status": "Scheduled", "venue": "Tropicana Field",
+            "game_time": "2026-08-23T17:00:00Z", "home_team": "Tampa Bay Rays",
+            "away_team": "Boston Red Sox"}
+    lineup = {"home": [{"player_id": 1, "name": "A", "batting_order": 1}],
+              "away": [], "lineup_posted": False}
+    prior_split = {"player": {"id": 1, "fullName": "A", "batSide": {"code": "R"}},
+                   "team": {"abbreviation": "TB"},
+                   "stat": {"homeRuns": 9, "atBats": 200, "plateAppearances": 220,
+                            "gamesPlayed": 60, "avg": ".250", "slg": ".450", "obp": ".320"}}
+
+    class _FakeResp:
+        def __init__(self, splits): self._s = splits
+        def raise_for_status(self): pass
+        def json(self): return {"stats": [{"splits": self._s}]}
+
+    def _down(*a, **kw):
+        raise ConnectionError("simulated statsapi outage")
+
+    def _empty(*a, **kw):
+        return _FakeResp([])
+
+    def _current_down(url, params=None, **kw):
+        if (params or {}).get("startDate", "").startswith("2026"):
+            raise ConnectionError("simulated statsapi outage")
+        return _FakeResp([prior_split])
+
+    no_op = lambda *a, **kw: {}
+    patches = [(gp, "get_schedule", lambda d: [dict(game)]), (gp, "get_lineup", lambda *a: lineup),
+               (gp, "fetch_pitcher_fb_bulk", no_op), (gp, "fetch_batter_xwoba_bulk", no_op),
+               (gp, "fetch_batter_recent_statcast_14d", no_op),
+               (gp, "fetch_vegas_implied_totals", no_op),
+               (fdd, "_SEASON_STATS_BACKOFF_S", (0, 0))]
+    saved = [(m, n, getattr(m, n)) for m, n, _ in patches]
+    orig_get = fdd.requests.get
+    fails = []
+    try:
+        for m, n, v in patches:
+            setattr(m, n, v)
+        for label, fake in (("error", _down), ("empty", _empty), ("current only", _current_down)):
+            fdd.requests.get = fake
+            try:
+                gp.generate_card("2026-08-23", (8, 0, 0))
+                fails.append(f"{label}: a card was generated")
+            except gp.SlateFetchError as e:
+                if "batting stats" not in str(e):
+                    fails.append(f"{label}: wrong failure: {e}")
+    finally:
+        fdd.requests.get = orig_get
+        for m, n, v in saved:
+            setattr(m, n, v)
+    if fails:
+        return Result("season stats outage publishes nothing", Result.HALT, "; ".join(fails))
+    return Result("season stats outage publishes nothing", Result.PASS,
+                  "error / empty / current-season-only outage all raise SlateFetchError")
+
+
 def pin_b33_game_type_allowlist() -> Result:
     """B33: only standings-counting gameTypes are scorable.
 
@@ -6008,6 +6073,7 @@ PIN_TESTS: list[Callable[[], Result]] = [
     # 2026-08-21: B33 - "no games -> no picks" guard
     pin_b33_zero_game_slate_yields_zero_picks,
     pin_b33_schedule_error_raises_not_simulates,
+    pin_season_stats_failure_publishes_nothing,
     pin_b33_game_type_allowlist,
     pin_b33_get_schedule_drops_non_regular_season,
     pin_season_splits_not_truncated,
