@@ -986,6 +986,12 @@ def score_matchup_v2(
     elif vulnerability < 40:
         raw = raw * 0.85   # 15% penalty for good pitchers
 
+    # Same rookie-pitcher bonus as score_matchup (v1). Added after the
+    # dampener so it is a flat +15 on both routes.
+    if pitcher_stats.get("is_rookie"):
+        from score_batters import ROOKIE_MATCHUP_BONUS  # lazy: circular import
+        raw += ROOKIE_MATCHUP_BONUS
+
     return round(min(100, max(0, raw)), 1)
 
 

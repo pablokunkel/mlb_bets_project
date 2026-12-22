@@ -63,7 +63,8 @@ N_PICKS = 8
 # detailedState families. A game we may still act on is one that has not
 # started; anything else is left exactly as the morning run published it.
 DEAD_KEYWORDS = ("postpon", "cancel", "suspend")
-NOT_STARTED_PREFIXES = ("scheduled", "pre-game", "warmup", "delayed")
+# "Delayed Start: Rain" is before first pitch; "Delayed: Rain" is mid-game.
+NOT_STARTED_PREFIXES = ("scheduled", "pre-game", "warmup", "delayed start")
 
 
 def classify_status(detailed_state: str | None) -> str:

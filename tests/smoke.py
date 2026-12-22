@@ -374,6 +374,34 @@ def pin_platoon_dampener_table() -> Result:
     )
 
 
+def pin_score_matchup_v2_rookie_bonus() -> Result:
+    """The archetype route gives the same rookie bonus as v1, capped at 100."""
+    from pitcher_profile import score_matchup_v2
+    from score_batters import ROOKIE_MATCHUP_BONUS
+
+    def score(pct, **extra):
+        return score_matchup_v2(
+            {"woba": 0.330}, {"name": "P", "ip": 50, **extra}, None, None,
+            slate_ctx={"active": True, "pitcher_pct": {"P": pct}},
+        )
+
+    failures = []
+    for pct in (10.0, 30.0, 60.0):  # both dampener bands, then neither
+        delta = score(pct, is_rookie=True) - score(pct)
+        if abs(delta - ROOKIE_MATCHUP_BONUS) > 0.11:
+            failures.append(f"vulnerability {pct}: delta {delta:.1f}")
+    capped = score_matchup_v2(
+        {"woba": 0.450}, {"name": "P", "ip": 50, "is_rookie": True}, None, None,
+        slate_ctx={"active": True, "pitcher_pct": {"P": 100.0},
+                   "team_total_pct": {"NYY": 100.0}}, batter_team="NYY",
+    )
+    if capped > 100:
+        failures.append(f"not capped: {capped}")
+    if failures:
+        return Result("score_matchup_v2 rookie bonus", Result.HALT, "; ".join(failures))
+    return Result(f"score_matchup_v2 rookie bonus = +{ROOKIE_MATCHUP_BONUS}", Result.PASS)
+
+
 def pin_score_matchup_rookie_bonus() -> Result:
     """Rookie pitcher (`is_rookie=True`) adds a +15 matchup bonus."""
     from score_batters import score_matchup, ROOKIE_MATCHUP_BONUS
@@ -444,6 +472,39 @@ def pin_compute_slate_context_two_signal_pitcher() -> Result:
         Result.HALT,
         "skip threshold may be too aggressive — 2 signals should qualify",
     )
+
+
+def pin_missing_pitcher_inputs_rank_as_average() -> Result:
+    """Missing or default data must land mid-slate, not with the aces."""
+    from score_batters import LEAGUE_AVG_PITCHER, compute_slate_context
+
+    def arm(hr9, era, hh, k9, ev=92.8, **kw):
+        return {"hr_per_9": hr9, "era": era, "hard_hit_pct_allowed": hh, "k_per_9": k9,
+                "fb_pct_allowed": ev, "ip": 100, **kw}
+
+    base = {f"ace{i}": arm(0.7, 2.6, 28, 10.5) for i in range(5)}
+    base |= {f"bad{i}": arm(1.8, 5.4, 41, 6.5) for i in range(5)}
+    average = {
+        "no_reading": arm(1.2, 4.0, 35, 8.0, ev=None),
+        "league_default": dict(LEAGUE_AVG_PITCHER),
+        "legacy_35": arm(1.2, 4.0, 35, 8.0, ev=35),
+        "no_era": arm(1.2, None, 35, 8.0),
+        "low_ip": arm(1.2, 4.0, 35, 8.0, ip=5),
+    }
+    fails = []
+    for name, p in average.items():
+        pct = compute_slate_context([], {}, {**base, name: p}, None, {})["pitcher_pct"][name]
+        if abs(pct - 50) > 0.1:
+            fails.append(f"{name} ranks at {pct:.0f}, want 50")
+    # A real zero is a measurement, not missing data.
+    pct = compute_slate_context([], {}, {**base, "zero_hr": arm(0.0, 4.0, 35, 8.0)},
+                                None, {})["pitcher_pct"]["zero_hr"]
+    if pct >= 50:
+        fails.append(f"0.0 HR/9 ranks at {pct:.0f}, want below 50")
+    if fails:
+        return Result("missing pitcher inputs rank as average", Result.HALT, "; ".join(fails))
+    return Result("missing pitcher inputs rank as average", Result.PASS,
+                  "no reading / default / legacy 35 / no ERA / low IP all rank 50")
 
 
 def pin_shrink_to_career_basic() -> Result:
@@ -965,6 +1026,25 @@ def pin_splits_to_batters_resolves_bats() -> Result:
     if got != want:
         return Result("B36 _splits_to_batters bats", Result.HALT, f"got {got}, want {want}")
     return Result("B36 _splits_to_batters bats", Result.PASS, "L / S resolved, unknown -> R (logged)")
+
+
+def pin_team_maps_know_current_club_names() -> Result:
+    """Every club name the slate uses must resolve in the season-stats maps.
+
+    "Athletics" was missing, so A's hitters got team '???', never matched a
+    game, and were all scored on the untiered route.
+    """
+    import fetch_daily_data as fdd
+    from etl.etl_nightly import TEAM_NAME_TO_ABBREV
+    from generate_picks import TEAM_FULL_TO_ABBREV
+
+    bad = [f"{label}: {name} -> {table.get(name)}"
+           for label, table in (("tiers", fdd._TEAM_NAME_TO_ABBREV), ("nightly", TEAM_NAME_TO_ABBREV))
+           for name, abbrev in TEAM_FULL_TO_ABBREV.items() if table.get(name) != abbrev]
+    if bad:
+        return Result("team maps know every club name", Result.HALT, "; ".join(bad))
+    return Result("team maps know every club name", Result.PASS,
+                  f"{len(TEAM_FULL_TO_ABBREV)} names x 2 maps, incl. Athletics")
 
 
 # ---------------------------------------------------------------------------
@@ -1518,6 +1598,74 @@ def pin_weather_retry_config() -> Result:
     )
 
 
+def pin_failed_forecast_uses_stored_one() -> Result:
+    """B14: etl_morning's forecast stands in when generate_picks' own call
+    fails; a default that etl_morning wrote after its own failure does not."""
+    import tempfile
+    import fetch_daily_data as fdd
+    import generate_picks as gp
+    from etl import etl_morning as em
+    from etl.db import create_tables, get_db
+
+    real = {"temperature_f": 88, "wind_mph": 12, "wind_direction_deg": 200,
+            "humidity_pct": 40, "dome": False, "_source": "open_meteo"}
+    failed = {"temperature_f": 68, "wind_mph": 5, "wind_direction_deg": 0,
+              "dome": False, "_source": "api_failed_default"}
+    indoor = {"temperature_f": 72, "wind_mph": 0, "wind_direction_deg": 0,
+              "dome": True, "_source": "dome_default"}
+    answers = {"Real Park": real, "Failed Park": failed, "Dome": indoor}
+    games = [{"game_pk": i, "venue": v, "game_time": "", "status": "Scheduled",
+              "home_team": "H", "away_team": "A"}
+             for i, v in enumerate(answers, start=1)]
+
+    class _Stop(Exception):
+        pass
+
+    def stop(*a, **k):
+        raise _Stop()
+
+    status = gp.DataSourceStatus()
+    seen = {}
+    orig = (fdd.get_weather, gp.get_weather, gp.get_schedule, gp.DB_PATH,
+            gp.load_park_factors_for_scoring, gp.load_stored_forecasts)
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Path(tmp) / "t.db"
+        conn = get_db(str(db))
+        try:
+            create_tables(conn)
+            conn.executemany("INSERT INTO daily_slate (game_pk, date) VALUES (?, '2026-08-01')",
+                             [(g["game_pk"],) for g in games])
+            fdd.get_weather = lambda venue, t: dict(answers[venue])
+            em.fetch_weather(conn, games, "2026-08-01")
+            conn.close()
+
+            gp.DB_PATH = db
+            stored = gp.load_stored_forecasts("2026-08-01")
+            gp.load_stored_forecasts = lambda d: seen.update(stored) or stored
+            gp.get_schedule = lambda d: games
+            gp.get_weather = lambda venue, t: dict(failed)
+            gp.load_park_factors_for_scoring = stop
+            try:
+                gp.fetch_live_slate("2026-08-01", status=status)
+            except _Stop:
+                pass
+        finally:
+            conn.close()
+            (fdd.get_weather, gp.get_weather, gp.get_schedule, gp.DB_PATH,
+             gp.load_park_factors_for_scoring, gp.load_stored_forecasts) = orig
+
+    failures = []
+    if set(seen) != {1}:
+        failures.append(f"stored forecasts for games {sorted(seen)}, want [1]")
+    elif {**seen[1], "_source": "open_meteo"} != real:
+        failures.append(f"stored forecast changed: {seen[1]}")
+    if "1 OK, 2 defaulted" not in status.format_table():
+        failures.append(f"status table: {status.format_table()}")
+    if failures:
+        return Result("failed forecast uses the stored one", Result.HALT, "; ".join(failures))
+    return Result("failed forecast uses the stored one", Result.PASS)
+
+
 def pin_backtest_form_anchors_variants_isolate() -> Result:
     """Form harness: backtest_form_anchors imports and each variant scores
     the Bader 2026-05-23 worked example correctly (hr_10g=3, iso_30g=0.186,
@@ -2046,6 +2194,60 @@ def pin_b7_fetch_team_roster_status_parses_payload() -> Result:
             Result.PASS,
         )
     return Result("B7 fetch_team_roster_status", Result.HALT, "; ".join(failures))
+
+
+def pin_doubleheader_scores_both_games() -> Result:
+    """A tiered batter is scored in both games of a doubleheader, and the
+    board keeps one row for him: the selected game, else one he starts, else
+    the higher composite."""
+    import generate_picks as gp
+
+    def game(pk, pitcher):
+        return {"game_pk": pk, "home_team": "New York Yankees",
+                "away_team": "Boston Red Sox", "venue": "Yankee Stadium",
+                "away_pitcher_name": pitcher, "home_pitcher_name": "TBD"}
+
+    def lineup(pid):
+        return {"home": [{"player_id": pid, "name": "X", "lineup_source": f"src{pid}"}],
+                "away": []}
+
+    slate = {
+        "games": [game(1, "Ace"), game(2, "Gopher")],
+        "lineups": {1: lineup(10), 2: lineup(11)},
+        "live_tiers": {1: [{"name": "Test Batter", "team": "NYY", "player_id": 10}]},
+        "pitchers": {}, "weather": {},
+    }
+    orig = gp.fetch_form_data_batch
+    asked = []
+    gp.fetch_form_data_batch = lambda ids, *a, **k: asked.extend(ids) or {}
+    try:
+        rows = gp.score_live_slate(slate, "2026-08-01", 1, "default",
+                                   gp.load_park_factors_for_scoring())
+    finally:
+        gp.fetch_form_data_batch = orig
+
+    failures = []
+    got = {r["game_pk"]: (r["opp_pitcher"], r["batting_order"]) for r in rows}
+    if got != {1: ("Ace", 1), 2: ("Gopher", "bench")}:
+        failures.append(f"scored {got}")
+    if len(asked) != 1:
+        failures.append(f"game log requested {len(asked)} times")
+
+    def row(pk, comp, bo, sel=False):
+        return {"player_id": 10, "name": "T", "game_pk": pk, "composite": comp,
+                "batting_order": bo, "selected": sel}
+
+    for label, board, want in (
+        ("higher composite", [row(1, 60, 3), row(2, 50, 3)], 1),
+        ("started game first", [row(1, 60, "bench"), row(2, 50, 3)], 2),
+        ("selected first", [row(1, 60, 3), row(2, 50, 3, True)], 2),
+    ):
+        kept = [r["game_pk"] for r in gp.one_game_per_batter(board)]
+        if kept != [want]:
+            failures.append(f"{label}: kept {kept}, want [{want}]")
+    if failures:
+        return Result("doubleheader scores both games", Result.HALT, "; ".join(failures))
+    return Result("doubleheader scores both games", Result.PASS)
 
 
 def pin_b7_generate_card_filter_skips_il_row() -> Result:
@@ -3027,6 +3229,33 @@ def pin_score_weather_kwarg_none_safe() -> Result:
         f"omitted={omitted}, none_kwarg={none_kwarg}; B16 kwarg leaked "
         "into the default scoring path",
     )
+
+
+def pin_unranked_weather_is_neutral() -> Result:
+    """Domes and failed forecasts score the same as an average outdoor game."""
+    from score_batters import compute_slate_context, score_weather
+    real = {i: {"temperature_f": 60 + 5 * i, "wind_mph": 0, "wind_direction_deg": 0,
+                "humidity_pct": 50, "dome": False} for i in range(5)}
+    dome = {"temperature_f": 72, "wind_mph": 0, "wind_direction_deg": 0, "dome": True}
+    failed = {"temperature_f": 68, "wind_mph": 5, "wind_direction_deg": 0,
+              "dome": False, "_source": "api_failed_default"}
+    weather = {**real, 10: dome, 11: failed}
+    ctx = compute_slate_context([], weather, {}, None, {})
+    score = lambda g, hand="R": score_weather(weather[g], "Wrigley Field", hand, ctx, g)
+    mean_real = sum(score(g) for g in real) / len(real)
+    fails = []
+    if set(ctx["weather_pct"]) != set(real):
+        fails.append(f"ranked games {sorted(ctx['weather_pct'])}, want only real forecasts")
+    if abs(mean_real - 50) > 0.1:
+        fails.append(f"average outdoor game scores {mean_real:.1f}, want 50")
+    for label, g in (("dome", 10), ("failed forecast", 11)):
+        got = {score(g, h) for h in "LRS"} | {score_weather(weather[g], "Wrigley Field")}
+        if got != {50.0}:
+            fails.append(f"{label} scores {got}, want 50")
+    if fails:
+        return Result("unranked weather is neutral", Result.HALT, "; ".join(fails))
+    return Result("unranked weather is neutral", Result.PASS,
+                  "dome = failed forecast = average outdoor game = 50")
 
 
 def pin_score_matchup_kwarg_none_safe() -> Result:
@@ -4991,6 +5220,71 @@ def pin_b33_slate_date_same_with_or_without_results_file() -> Result:
                   f"slate_date={outs['without'][0]} no_games=true both ways")
 
 
+def pin_season_stats_failure_publishes_nothing() -> Result:
+    """No season stats -> SlateFetchError, never the hardcoded 2025 tiers.
+
+    Three outages: the API errors, it answers 200 with nothing mid-season, and
+    only the current-season call fails while last year's succeeds.
+    """
+    import fetch_daily_data as fdd
+    import generate_picks as gp
+
+    game = {"game_pk": 1, "status": "Scheduled", "venue": "Tropicana Field",
+            "game_time": "2026-08-23T17:00:00Z", "home_team": "Tampa Bay Rays",
+            "away_team": "Boston Red Sox"}
+    lineup = {"home": [{"player_id": 1, "name": "A", "batting_order": 1}],
+              "away": [], "lineup_posted": False}
+    prior_split = {"player": {"id": 1, "fullName": "A", "batSide": {"code": "R"}},
+                   "team": {"abbreviation": "TB"},
+                   "stat": {"homeRuns": 9, "atBats": 200, "plateAppearances": 220,
+                            "gamesPlayed": 60, "avg": ".250", "slg": ".450", "obp": ".320"}}
+
+    class _FakeResp:
+        def __init__(self, splits): self._s = splits
+        def raise_for_status(self): pass
+        def json(self): return {"stats": [{"splits": self._s}]}
+
+    def _down(*a, **kw):
+        raise ConnectionError("simulated statsapi outage")
+
+    def _empty(*a, **kw):
+        return _FakeResp([])
+
+    def _current_down(url, params=None, **kw):
+        if (params or {}).get("startDate", "").startswith("2026"):
+            raise ConnectionError("simulated statsapi outage")
+        return _FakeResp([prior_split])
+
+    no_op = lambda *a, **kw: {}
+    patches = [(gp, "get_schedule", lambda d: [dict(game)]), (gp, "get_lineup", lambda *a: lineup),
+               (gp, "fetch_pitcher_fb_bulk", no_op), (gp, "fetch_batter_xwoba_bulk", no_op),
+               (gp, "fetch_batter_recent_statcast_14d", no_op),
+               (gp, "fetch_vegas_implied_totals", no_op),
+               (fdd, "_SEASON_STATS_BACKOFF_S", (0, 0))]
+    saved = [(m, n, getattr(m, n)) for m, n, _ in patches]
+    orig_get = fdd.requests.get
+    fails = []
+    try:
+        for m, n, v in patches:
+            setattr(m, n, v)
+        for label, fake in (("error", _down), ("empty", _empty), ("current only", _current_down)):
+            fdd.requests.get = fake
+            try:
+                gp.generate_card("2026-08-23", (8, 0, 0))
+                fails.append(f"{label}: a card was generated")
+            except gp.SlateFetchError as e:
+                if "batting stats" not in str(e):
+                    fails.append(f"{label}: wrong failure: {e}")
+    finally:
+        fdd.requests.get = orig_get
+        for m, n, v in saved:
+            setattr(m, n, v)
+    if fails:
+        return Result("season stats outage publishes nothing", Result.HALT, "; ".join(fails))
+    return Result("season stats outage publishes nothing", Result.PASS,
+                  "error / empty / current-season-only outage all raise SlateFetchError")
+
+
 def pin_b33_game_type_allowlist() -> Result:
     """B33: only standings-counting gameTypes are scorable.
 
@@ -5077,6 +5371,48 @@ def pin_b33_get_schedule_drops_non_regular_season() -> Result:
         "B33 get_schedule drops non-regular-season", Result.PASS,
         "1 of 2 events kept; game_type captured on the row",
     )
+
+
+def pin_season_splits_not_truncated() -> Result:
+    """A regular with few HR must be scored on this season, not last season.
+
+    The season pull used to stop at the top 300 hitters by HR, so anyone
+    below the cut looked absent this year and fell through to the prior-
+    season line. Fake API: 400 hitters, honours `limit`.
+    """
+    import fetch_daily_data as fdd
+
+    def _split(pid, hr, slg):
+        return {"player": {"id": pid, "fullName": f"P{pid}", "batSide": {"code": "R"}},
+                "team": {"abbreviation": "NYY"},
+                "stat": {"homeRuns": hr, "atBats": 300, "plateAppearances": 330,
+                         "gamesPlayed": 80, "avg": ".250", "slg": slg, "obp": ".320"}}
+
+    current = [_split(1000 + i, 401 - i, ".400") for i in range(1, 401)]
+    prior = [_split(1400, 20, ".600")]          # last year's line for the 400th hitter
+
+    class _FakeResp:
+        def __init__(self, splits, limit):
+            self._d = {"stats": [{"totalSplits": len(splits), "splits": splits[:limit]}]}
+        def raise_for_status(self): pass
+        def json(self): return self._d
+
+    def _fake_get(url, params=None, timeout=None, **kw):
+        is_current = params["startDate"].startswith("2026")
+        return _FakeResp(current if is_current else prior, params["limit"])
+
+    orig_get = fdd.requests.get
+    fdd.requests.get = _fake_get
+    try:
+        tiers = fdd.build_live_tiers("2026-07-01", t1_pct=1.0)
+    finally:
+        fdd.requests.get = orig_get
+    row = next((b for t in (tiers or {}).values() for b in t if b["player_id"] == 1400), None)
+    if row is None or row["hr"] != 1 or row["iso"] != 0.150:
+        return Result("season stats cover every hitter", Result.HALT,
+                      f"400th hitter by HR scored on {row and (row['hr'], row['iso'])}, want (1, 0.15)")
+    return Result("season stats cover every hitter", Result.PASS,
+                  "400th hitter by HR uses this season's line")
 
 
 def pin_hr_prop_odds_table_exists() -> Result:
@@ -5210,11 +5546,66 @@ def pin_revalidate_classify_status() -> Result:
              ("Scheduled", "pending"), ("Pre-Game", "pending"), ("Warmup", "pending"),
              ("Delayed Start: Rain", "pending"), ("", "pending"), (None, "pending"),
              ("In Progress", "started"), ("Final", "started"), ("Game Over", "started"),
-             ("Completed Early: Rain", "started"), ("Manager challenge", "started")]
+             ("Completed Early: Rain", "started"), ("Manager challenge", "started"),
+             ("Delayed: Rain", "started"), ("Delayed", "started")]
     bad = [(st, c(st), want) for st, want in cases if c(st) != want]
     if bad:
         return Result("revalidate.classify_status", Result.HALT, f"{bad}")
     return Result("revalidate.classify_status", Result.PASS, f"{len(cases)} states")
+
+
+def pin_started_games_are_not_scored() -> Result:
+    """A live run drops games in progress or final, fails loud when none are
+    left, and still replays past dates."""
+    import generate_picks as gp
+    from datetime import datetime as _dt
+
+    class _Stop(Exception):
+        pass
+
+    today = _dt.now().strftime("%Y-%m-%d")
+
+    def survivors(date_str, states, as_of=None):
+        """How many games get past the status filter, or the exception name."""
+        seen = []
+        games = [
+            {"game_pk": i, "status": s, "home_team": f"H{i}", "away_team": f"A{i}",
+             "venue": "Fenway Park", "game_time": ""}
+            for i, s in enumerate(states)
+        ]
+        orig = gp.get_schedule, gp.get_weather, gp.load_park_factors_for_scoring
+
+        def stop():
+            raise _Stop()
+
+        gp.get_schedule = lambda d: games
+        gp.get_weather = lambda v, t: {}
+        gp.load_park_factors_for_scoring = stop
+        orig_norm = gp.normalize_venue
+        gp.normalize_venue = lambda v: seen.append(v) or v
+        try:
+            gp.fetch_live_slate(date_str, as_of_date=as_of)
+        except _Stop:
+            return len(seen)
+        except gp.SlateFetchError:
+            return "SlateFetchError"
+        finally:
+            gp.get_schedule, gp.get_weather, gp.load_park_factors_for_scoring = orig
+            gp.normalize_venue = orig_norm
+        return "returned"
+
+    mixed = ["Final", "In Progress", "Delayed: Rain", "Warmup", "Scheduled",
+             "Delayed Start: Rain"]
+    checks = [
+        ("mixed slate", survivors(today, mixed), 3),
+        ("all started", survivors(today, ["Final", "In Progress"]), "SlateFetchError"),
+        ("past date", survivors("2026-08-01", ["Final", "Final"]), 2),
+        ("backfill", survivors("2026-08-01", ["Final"], as_of="2026-08-01"), 1),
+    ]
+    bad = [f"{n}: got {got!r}, want {want!r}" for n, got, want in checks if got != want]
+    if bad:
+        return Result("started games are not scored", Result.HALT, "; ".join(bad))
+    return Result("started games are not scored", Result.PASS)
 
 
 def pin_revalidate_plan_swaps_scratched_and_dead() -> Result:
@@ -5800,6 +6191,29 @@ def pin_park_factor_read_path_resolution() -> Result:
                   "blended > curated > hardcoded; PK migration keeps rows; missing DB fail-soft")
 
 
+def pin_wind_uses_real_park_directions() -> Result:
+    """Wind toward the outfield must help and wind toward home must hurt.
+
+    Compass bearings from home plate to center field, from MLB venue data, at
+    parks where the old hand-entered table was off by 99 to 152 degrees.
+    """
+    from etl.wind_utils import wind_helping_factor
+    from score_batters import score_wind
+    fails = []
+    for venue, cf in (("Guaranteed Rate Field", 127), ("Target Field", 129), ("Truist Park", 145),
+                      ("Oracle Park", 85), ("Great American Ball Park", 122),
+                      ("Busch Stadium", 62), ("Citi Field", 13)):
+        out_from, in_from = (cf + 180) % 360, cf
+        s_out, s_in = (score_wind(15, d, venue, "S") for d in (out_from, in_from))
+        if not (s_out > 60 and s_in < 40):
+            fails.append(f"{venue}: out={s_out:.0f} in={s_in:.0f}")
+        if not (wind_helping_factor(15, out_from, venue) > 14):
+            fails.append(f"{venue}: helping factor")
+    if fails:
+        return Result("wind uses real park directions", Result.HALT, "; ".join(fails))
+    return Result("wind uses real park directions", Result.PASS, "7 parks, out > 60 and in < 40")
+
+
 def pin_geo_tables_cover_temp_venues() -> Result:
     """Audit P3-9: Sutter Health Park, Las Vegas Ballpark, Field of Dreams must
     be present in park_factors_seed, VENUE_COORDS, VENUE_TZ and PARK_CF_BEARING,
@@ -5826,6 +6240,7 @@ def pin_geo_tables_cover_temp_venues() -> Result:
 PIN_TESTS: list[Callable[[], Result]] = [
     pin_park_factor_blend_math,
     pin_park_factor_read_path_resolution,
+    pin_wind_uses_real_park_directions,
     pin_geo_tables_cover_temp_venues,
     pin_score_power_empty,
     pin_score_power_all_zero,
@@ -5840,9 +6255,11 @@ PIN_TESTS: list[Callable[[], Result]] = [
     pin_score_matchup_no_data,
     pin_platoon_dampener_table,
     pin_score_matchup_rookie_bonus,
+    pin_score_matchup_v2_rookie_bonus,
     pin_compute_slate_context_empty,
     pin_compute_slate_context_skip_missing_pitcher,
     pin_compute_slate_context_two_signal_pitcher,
+    pin_missing_pitcher_inputs_rank_as_average,
     pin_shrink_to_career_basic,
     pin_shrink_to_career_no_career_pass_through,
     pin_shrink_to_career_huge_sample_barely_shrinks,
@@ -5859,6 +6276,7 @@ PIN_TESTS: list[Callable[[], Result]] = [
     # B36 (2026-09-07): real batter handedness
     pin_fetch_bat_sides_batches_and_caches,
     pin_splits_to_batters_resolves_bats,
+    pin_team_maps_know_current_club_names,
     # 2026-09-07: small-sample shrink on synthetic power inputs
     pin_small_sample_weight_table,
     pin_score_power_small_sample_shrinks_toward_neutral,
@@ -5905,12 +6323,14 @@ PIN_TESTS: list[Callable[[], Result]] = [
     # 2026-05-23: weather resilience (archive cache + broader retry)
     pin_weather_archive_cache_roundtrip,
     pin_weather_retry_config,
+    pin_failed_forecast_uses_stored_one,
     # 2026-05-23: Form anchor + weighting backtest harness
     pin_backtest_form_anchors_variants_isolate,
     # 2026-05-25: B7 — IL / scratch filter
     pin_b7_daily_player_status_table_exists,
     pin_b7_fetch_team_roster_status_parses_payload,
     pin_b7_generate_card_filter_skips_il_row,
+    pin_doubleheader_scores_both_games,
     pin_b7_etl_step_2_5_idempotent,
     pin_b7_load_player_status_lookup_signature,
     # 2026-05-25: Phase 1 — pitch-type archetype matchup sub-signal scaffolding
@@ -5929,6 +6349,7 @@ PIN_TESTS: list[Callable[[], Result]] = [
     # 2026-05-27: B16 — slate-pct kwargs + columns + backfill
     pin_score_park_kwarg_none_safe,
     pin_score_weather_kwarg_none_safe,
+    pin_unranked_weather_is_neutral,
     pin_score_matchup_kwarg_none_safe,
     pin_slate_pct_columns_exist,
     pin_backfill_slate_pct_idempotent,
@@ -5977,8 +6398,10 @@ PIN_TESTS: list[Callable[[], Result]] = [
     pin_b33_zero_game_slate_yields_zero_picks,
     pin_b33_schedule_error_raises_not_simulates,
     pin_b33_slate_date_same_with_or_without_results_file,
+    pin_season_stats_failure_publishes_nothing,
     pin_b33_game_type_allowlist,
     pin_b33_get_schedule_drops_non_regular_season,
+    pin_season_splits_not_truncated,
     # 2026-06-02: B26 — no stray DB + canonical anchor (path-hardening guard)
     pin_no_stray_db_and_canonical_anchor,
     # 2026-08-21: B34 — HR prop odds capture (schema + matching + fail-soft)
@@ -5993,6 +6416,7 @@ PIN_TESTS: list[Callable[[], Result]] = [
     pin_heatmap_sharding_round_trip,
     # 2026-09-07: pre-game pick revalidation
     pin_revalidate_classify_status,
+    pin_started_games_are_not_scored,
     pin_revalidate_plan_swaps_scratched_and_dead,
     pin_revalidate_is_fail_soft,
     # 2026-08-21: audit P1-3 + B29 — full_board must carry the columns

@@ -57,48 +57,52 @@ for _cfg in WEIGHT_CONFIGS.values():
 # ---------------------------------------------------------------------------
 # Park orientation data — compass bearing from home plate to center field.
 # Used to compute whether wind is blowing out, in, or crosswind.
-# Bearings are approximate degrees from true north.
+# Degrees from true north, rounded from `location.azimuthAngle` in MLB's own
+# venue data (pulled 2026-12-22):
+#   https://statsapi.mlb.com/api/v1/venues?venueIds=<id>&hydrate=location
+# The earlier hand-entered table was off by more than 45 degrees at 12 of the
+# 22 open-air parks, which often scored wind blowing in as blowing out.
+# MLB publishes no angle for Las Vegas Ballpark or Field of Dreams.
 # ---------------------------------------------------------------------------
 
 PARK_CF_BEARING = {
-    "Angel Stadium":                50,
-    "Busch Stadium":                180,
-    "Chase Field":                  15,
-    "Citi Field":                   112,
-    "Citizens Bank Park":           68,
-    "Comerica Park":                110,
-    "Coors Field":                  68,
-    "Dodger Stadium":               0,
-    "Fenway Park":                  68,
-    "Globe Life Field":             18,
-    "Great American Ball Park":     0,
-    "Guaranteed Rate Field":        335,
-    "Kauffman Stadium":             10,
-    "loanDepot park":               0,
-    "Minute Maid Park":             352,
-    "Nationals Park":               340,
-    "Oakland Coliseum":             308,
-    "Oracle Park":                  225,
-    "Oriole Park at Camden Yards":  352,
-    "Petco Park":                   340,
-    "PNC Park":                     45,
-    "Progressive Field":            10,
-    "Rogers Centre":                0,
-    "T-Mobile Park":                0,
-    "Target Field":                 345,
-    "Tropicana Field":              0,    # dome
-    "Truist Park":                  2,
-    "Wrigley Field":                68,
-    "Yankee Stadium":               18,
-    "American Family Field":        0,    # retractable
-    # B35 / audit P3-9 + LOW-5. Sutter: park is oriented to the northeast
-    # (sun rises behind RF, sets behind the LF corner — Itinerant Fan
-    # stadium guide); the old 340 (NNW) was wrong. Las Vegas: home plate
+    "Angel Stadium":                44,
+    "Busch Stadium":                62,
+    "Chase Field":                  0,
+    "Citi Field":                   13,
+    "Citizens Bank Park":           9,
+    "Comerica Park":                150,
+    "Coors Field":                  4,
+    "Dodger Stadium":               26,
+    "Fenway Park":                  45,
+    "Globe Life Field":             30,
+    "Great American Ball Park":     122,
+    "Guaranteed Rate Field":        127,
+    "Kauffman Stadium":             46,
+    "loanDepot park":               128,
+    "Minute Maid Park":             343,
+    "Nationals Park":               28,
+    "Oakland Coliseum":             55,
+    "Oracle Park":                  85,
+    "Oriole Park at Camden Yards":  31,
+    "Petco Park":                   0,
+    "PNC Park":                     116,
+    "Progressive Field":            0,
+    "Rogers Centre":                345,
+    "T-Mobile Park":                49,
+    "Target Field":                 129,
+    "Tropicana Field":              359,    # dome
+    "Truist Park":                  145,
+    "Wrigley Field":                37,
+    "Yankee Stadium":               75,
+    "American Family Field":        129,    # retractable
+    # B35 / audit P3-9 + LOW-5, for the two venues without an MLB angle.
+    # Las Vegas: home plate
     # faces northeast, sun rises over CF (Shaded Seats guide). Field of
     # Dreams: the movie site sits beyond the RF wall (windows in the RF
     # wall face it — Wikipedia); MLB field is W/NW of the movie field, so
     # RF ~ESE and CF ~ENE.
-    "Sutter Health Park":           45,
+    "Sutter Health Park":           46,
     "Las Vegas Ballpark":           50,
     "Field of Dreams":              60,
 }
@@ -158,6 +162,66 @@ def percentile_rank_dict(values_by_key: dict) -> dict:
 # ---------------------------------------------------------------------------
 # Slate context — pre-computed within-slate percentile rankings
 # ---------------------------------------------------------------------------
+
+# League means and raw-point weights for the slate pitcher ranking.
+#
+# `fb_pct_allowed` is NOT a percentage. Its source, Savant's `fbld` column, is
+# the average exit velocity (mph) allowed on fly balls and line drives; the key
+# keeps its old name because it is persisted to pick_inputs. 2026 pitcher
+# median 92.8 mph. The term used to be centred at 35 as if it were FB%, which
+# handed about +46 points to every pitcher who had the reading and ranked the
+# pitchers without it as aces.
+LEAGUE_MEAN_FBLD_EV = 92.8
+_FBLD_EV_FLOOR_MPH = 60.0   # below this it is a legacy FB% or default, not mph
+PITCHER_VULN_TERMS = {
+    # key:                  (league mean, points per unit)
+    "hr_per_9":             (1.2, 30.0),
+    "era":                  (4.0, 5.0),
+    "hard_hit_pct_allowed": (35.0, 0.6),
+    "k_per_9":              (8.0, -2.0),
+    "fb_pct_allowed":       (LEAGUE_MEAN_FBLD_EV, 0.8),
+}
+
+
+def pitcher_vulnerability_raw(p: dict) -> float | None:
+    """Raw vulnerability in points above (+) or below (-) a league-average arm.
+
+    A missing input contributes 0, meaning league average, so missing data can
+    never make a pitcher look like an ace or a target. Returns None with fewer
+    than two measured inputs; score_matchup then takes its v1 fallback.
+    """
+    from pitcher_profile import effective_hr9, effective_era, effective_k9
+
+    # Season + recent (21d) blend, 2026-05-13 / B4.
+    starts = p.get("recent_starts_21d")
+    values = {
+        "hr_per_9": effective_hr9(p.get("hr_per_9"), p.get("recent_hr9_21d"), starts),
+        "era": effective_era(p.get("era"), p.get("recent_era_21d"), starts),
+        "hard_hit_pct_allowed": p.get("hard_hit_pct_allowed") or None,
+        "k_per_9": effective_k9(p.get("k_per_9"), p.get("recent_k9_21d"), starts),
+        "fb_pct_allowed": p.get("fb_pct_allowed"),
+    }
+    # The blends return None for a season value of exactly 0.0. That is a real
+    # reading (no homers allowed yet), not missing data.
+    for k in ("hr_per_9", "era", "k_per_9"):
+        if values[k] is None:
+            values[k] = p.get(k)
+    ev = values["fb_pct_allowed"]
+    if ev is not None and ev < _FBLD_EV_FLOOR_MPH:
+        values["fb_pct_allowed"] = None
+
+    measured = {k: v for k, v in values.items() if v is not None}
+    if len(measured) < 2:
+        return None
+    raw = sum((v - PITCHER_VULN_TERMS[k][0]) * PITCHER_VULN_TERMS[k][1]
+              for k, v in measured.items())
+
+    # Low-IP pull toward league average (0 on this scale).
+    ip = p.get("ip")
+    if ip is not None and 0 < ip < 10:
+        raw /= 3.0
+    return raw
+
 
 def compute_slate_context(
     games: list,
@@ -222,99 +286,27 @@ def compute_slate_context(
         if not w:
             continue
         if w.get("dome", False):
-            game_weather_q[gpk] = 50.0
+            # Not ranked: score_weather returns a flat 50. Ranking domes at a
+            # raw 50 (outdoor games run ~80) filled the bottom ranks and
+            # pushed the outdoor average to ~59, so 50 stopped being neutral.
             continue
         temp = w.get("temperature_f")
         wind = w.get("wind_mph")
         humidity = w.get("humidity_pct")
         if temp is None or wind is None or humidity is None:
-            # Skip — game falls through to neutral in score_weather.
+            # No real forecast: score_weather returns a neutral 50.
             # Don't pollute the percentile rank with a partial signal.
             continue
         game_weather_q[gpk] = temp + wind * 0.5 + humidity * 0.05
     weather_pct = percentile_rank_dict(game_weather_q)
 
-    # Pitcher vulnerability: HR/9-driven raw vulnerability, no caps.
-    # Now includes fly-ball% allowed: FB pitchers give up more HRs at the
-    # same HR/9 (deeper carry on fly balls means more leave the yard).
-    # League-average FB% allowed ~35; elite GB pitchers ~25; FB pitchers ~45.
-    #
-    # 2026-05-02 fix (audit HIGH #3): was using `or 1.2`/`or 4.0`/`or 35`
-    # league-mean fill. That made a pitcher with a partial MLB-API response
-    # (everything fetched but fb_pct_allowed missing) score as if that
-    # signal had been measured at league mean. Worse, the `or X` after
-    # `.get(..., X)` re-applied the default whenever the value was 0
-    # (truthy-tested), so a real GB pitcher with low FB% got bumped up to
-    # league avg. There was no provenance flag distinguishing measured 1.2
-    # HR/9 from a missing-data fallback. Now: skip-on-missing per input;
-    # build raw from only what's measured; pitchers with <2 signals are
-    # skipped from pitcher_pct entirely so score_matchup falls through to
-    # the v1 path (which is also fixed below).
-    # Lazy import to keep the module-load graph simple (mirrors the
-    # `from pitcher_profile import score_matchup_v2` pattern at line 995).
-    from pitcher_profile import effective_hr9, effective_era, effective_k9
-
+    # Pitcher vulnerability: HR/9-driven, no caps. Pitchers with fewer than two
+    # measured inputs stay out of the ranking (score_matchup's v1 path).
     pitcher_vuln_raw = {}
     for pname, p in (pitcher_stats_by_name or {}).items():
-        if not p:
-            continue
-
-        components = []
-        # 2026-05-13: blend season + recent (21d) HR/9. The percentile rank
-        # below then orders pitchers by their blended vulnerability — fixes
-        # the "season HR/9 lags recent collapse" gap that left Brady Singer
-        # ranked below Mikolas on the 2026-05-12 slate.
-        # B4 (2026-05-21): same blend for ERA + K/9 when recent values
-        # arrive — keeps the whole pitcher pipeline on consistent windows.
-        hr9 = effective_hr9(
-            p.get("hr_per_9"),
-            p.get("recent_hr9_21d"),
-            p.get("recent_starts_21d"),
-        )
-        if hr9 is not None and hr9 > 0:
-            components.append(hr9 * 30.0)
-        era = effective_era(
-            p.get("era"),
-            p.get("recent_era_21d"),
-            p.get("recent_starts_21d"),
-        )
-        if era is not None and era > 0:
-            components.append(era * 5.0)
-        hh = p.get("hard_hit_pct_allowed")
-        if hh is not None and hh > 0:
-            components.append(hh * 0.6)
-        k9 = effective_k9(
-            p.get("k_per_9"),
-            p.get("recent_k9_21d"),
-            p.get("recent_starts_21d"),
-        )
-        if k9 is not None and k9 > 0:
-            components.append(-k9 * 2.0)
-        fb_pct_allowed = p.get("fb_pct_allowed")
-        if fb_pct_allowed is not None:
-            # FB% is centered at 35 (league avg). Real 0% is impossible
-            # for a starter, so None-only check is sufficient here.
-            components.append((fb_pct_allowed - 35) * 0.8)
-
-        if len(components) < 2:
-            continue   # not enough signal — let v1 fallback handle this pitcher
-
-        raw = sum(components)
-
-        # Low-IP pull-toward-neutral when IP is genuinely measured + low.
-        # Use a league baseline computed from the SAME components measured
-        # (apples-to-apples) rather than the original all-component baseline.
-        ip = p.get("ip")
-        if ip is not None and 0 < ip < 10:
-            league = 0.0
-            if hr9 is not None and hr9 > 0:               league += 1.2 * 30.0
-            if era is not None and era > 0:               league += 4.0 * 5.0
-            if hh is not None and hh > 0:                 league += 35 * 0.6
-            if k9 is not None and k9 > 0:                 league += -8.0 * 2.0
-            # fb_pct contribution at league mean = 0 (centered at 35), no add
-            raw = (raw + league * 2) / 3.0
-
-        pitcher_vuln_raw[pname] = raw
+        raw = pitcher_vulnerability_raw(p) if p else None
+        if raw is not None:
+            pitcher_vuln_raw[pname] = raw
     pitcher_pct = percentile_rank_dict(pitcher_vuln_raw)
 
     # Vegas implied team totals: percentile within today's slate AND the
@@ -481,7 +473,7 @@ LEAGUE_AVG_PITCHER = {
     "era": 4.0,
     "hard_hit_pct_allowed": 35,
     "k_per_9": 8.0,
-    "fb_pct_allowed": 35,
+    "fb_pct_allowed": LEAGUE_MEAN_FBLD_EV,   # mph, see PITCHER_VULN_TERMS
     "throws": "R",
     "_source": "league_avg_default",
 }
@@ -1547,6 +1539,12 @@ def score_weather(
     ):
         base_pct = slate_ctx["weather_pct"][game_pk]
         return base_pct * 0.60 + wind_score * 0.40
+
+    # Failed or missing forecast. get_weather's placeholder (68F, 5 mph from
+    # due north) carries no humidity; scoring it invents a wind direction.
+    if any(weather.get(k) is None
+           for k in ("temperature_f", "wind_mph", "humidity_pct")):
+        return 50.0
 
     # Fallback: fixed-anchor blend
     temp = weather.get("temperature_f", 68)

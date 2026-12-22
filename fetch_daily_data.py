@@ -747,10 +747,18 @@ def get_lineup(game_pk: int, date_str: str | None = None) -> dict:
     }
 
 
+class SeasonStatsError(RuntimeError):
+    """Season batting stats could not be fetched. Never score without them."""
+
+
+_SEASON_STATS_BACKOFF_S = (0, 5, 20)   # wait before attempts 1 / 2 / 3
+
+
 def _fetch_season_batting_splits(start_str: str, end_str: str) -> list:
     """
     Fetch batting stats from the MLB Stats API for a date range.
-    Returns the raw splits list, or [] on failure.
+    Returns the raw splits list ([] when the range has no games yet).
+    Raises SeasonStatsError once retries are exhausted.
     """
     url = f"{MLB_STATS_API}/stats"
     params = {
@@ -762,19 +770,26 @@ def _fetch_season_batting_splits(start_str: str, end_str: str) -> list:
         "sportId": 1,
         "sortStat": "homeRuns",
         "order": "desc",
-        "limit": 300,
+        # Must exceed the number of hitters with a plate appearance (~650 by
+        # July). At 300, sorted by HR, any regular with few homers looked
+        # absent this season and was scored on last year's July-September line.
+        "limit": 5000,
     }
-    try:
-        resp = requests.get(url, params=params, timeout=20)
-        resp.raise_for_status()
-        data = resp.json()
-        stats_list = data.get("stats", [])
-        if not stats_list:
-            return []
-        return stats_list[0].get("splits", [])
-    except Exception as e:
-        print(f"  [TIERS] MLB Stats API batting stats failed ({start_str}–{end_str}): {e}")
-        return []
+    last_err: Exception | None = None
+    for backoff in _SEASON_STATS_BACKOFF_S:
+        if backoff:
+            time.sleep(backoff)
+        try:
+            resp = requests.get(url, params=params, timeout=20)
+            resp.raise_for_status()
+            stats_list = resp.json().get("stats", [])
+            return stats_list[0].get("splits", []) if stats_list else []
+        except Exception as e:
+            last_err = e
+            print(f"  [TIERS] MLB Stats API batting stats failed ({start_str}–{end_str}): {e}")
+    raise SeasonStatsError(
+        f"season batting stats unavailable ({start_str} to {end_str}): {last_err}"
+    ) from last_err
 
 
 # Full-name → abbreviation mapping (shared across tier-building helpers)
@@ -789,6 +804,7 @@ _TEAM_NAME_TO_ABBREV = {
     "Miami Marlins": "MIA", "Milwaukee Brewers": "MIL",
     "Minnesota Twins": "MIN", "New York Mets": "NYM",
     "New York Yankees": "NYY", "Oakland Athletics": "OAK",
+    "Athletics": "OAK",   # the API's name for the club since the Sacramento move
     "Philadelphia Phillies": "PHI", "Pittsburgh Pirates": "PIT",
     "San Diego Padres": "SD", "San Francisco Giants": "SF",
     "Seattle Mariners": "SEA", "St. Louis Cardinals": "STL",
@@ -918,7 +934,8 @@ def build_live_tiers(
     that don't pass it get pre-B5 behavior (no current-season requirement).
     Real production callers should pass the set from today's `lineups`.
 
-    Returns {1: [...], 2: [...], 3: [...]} or None on failure.
+    Returns {1: [...], 2: [...], 3: [...]}, or None when fewer than 10
+    batters qualify. Raises SeasonStatsError when stats cannot be fetched.
     """
     season = int(date_str[:4])
     end_dt = datetime.strptime(date_str, "%Y-%m-%d")
@@ -928,8 +945,12 @@ def build_live_tiers(
     cur_start = max(opening_day_approx, datetime(season, 1, 1))
     cur_start_str = cur_start.strftime("%Y-%m-%d")
 
-    print(f"  [TIERS] Pulling {season} season stats: {cur_start_str} → {date_str}")
+    print(f"  [TIERS] Pulling {season} season stats: {cur_start_str} -> {date_str}")
     cur_splits = _fetch_season_batting_splits(cur_start_str, date_str)
+    if not cur_splits and end_dt > opening_day_approx + timedelta(days=14):
+        # An empty answer mid-season is an outage. Continuing would score the
+        # whole board on last year's numbers.
+        raise SeasonStatsError(f"no {season} batting stats returned for {date_str}")
     cur_batters = _splits_to_batters(cur_splits)
     cur_by_id = {b["player_id"]: b for b in cur_batters}
 
@@ -942,7 +963,7 @@ def build_live_tiers(
     prior_start_str = prior_start.strftime("%Y-%m-%d")
     prior_end_str = prior_end.strftime("%Y-%m-%d")
 
-    print(f"  [TIERS] Pulling {season - 1} backfill: {prior_start_str} → {prior_end_str}")
+    print(f"  [TIERS] Pulling {season - 1} backfill: {prior_start_str} -> {prior_end_str}")
     prior_splits = _fetch_season_batting_splits(prior_start_str, prior_end_str)
     prior_batters = _splits_to_batters(prior_splits)
     prior_by_id = {b["player_id"]: b for b in prior_batters}
@@ -1025,7 +1046,7 @@ def build_live_tiers(
         print(f"  [TIERS] Only {n} qualified batters — not enough for tiers")
         return None
 
-    print(f"  [TIERS] {n} qualified batters (≥{min_games} games, ≥1 HR, "
+    print(f"  [TIERS] {n} qualified batters (>={min_games} games, >=1 HR, "
           f"current-season OR in-lineup), ranked by HR/PA")
 
     # ── Step 5: adaptive tier sizing with floors ──────────────────────
@@ -1143,6 +1164,11 @@ def _weather_archive_cache_set(venue: str, date_str: str, data: dict) -> None:
 _WEATHER_RETRYABLE_STATUSES = {429, 500, 502, 503, 504}
 # Sleep BEFORE attempt N. attempt 0 = no sleep. Total backoff budget 10s.
 _WEATHER_RETRY_BACKOFF_S = (0, 2, 8)
+# B14: on GitHub's runners the TLS handshake to Open-Meteo sometimes stalls
+# past the 5s connect cap ("Read timed out. (read timeout=5)" in the logs).
+# One session keeps the first good connection open for the rest of the slate
+# instead of risking a new handshake per venue.
+_WEATHER_SESSION = requests.Session()
 
 
 def get_weather(venue_name: str, game_time_iso: str) -> dict:
@@ -1162,6 +1188,8 @@ def get_weather(venue_name: str, game_time_iso: str) -> dict:
       - 'open_meteo'                forecast endpoint (present/future games)
       - 'open_meteo_archive'        archive endpoint (games older than ~5 days)
       - 'api_failed_default'        API call raised, neutral fallback
+    generate_picks replaces the last one with 'open_meteo_stored' when
+    etl_morning saved a forecast for the game.
 
     PR 3 (2026-05-21): for historical reconstruction (game_time_iso more
     than 5 days in the past), the function automatically routes to the
@@ -1230,7 +1258,7 @@ def get_weather(venue_name: str, game_time_iso: str) -> dict:
             if backoff:
                 time.sleep(backoff)
             try:
-                resp = requests.get(url, params=params, timeout=(5, 30))
+                resp = _WEATHER_SESSION.get(url, params=params, timeout=(5, 30))
                 if resp.status_code in _WEATHER_RETRYABLE_STATUSES:
                     last_err = requests.HTTPError(
                         f"HTTP {resp.status_code} (retryable)", response=resp,

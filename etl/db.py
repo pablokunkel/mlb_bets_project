@@ -702,7 +702,7 @@ def create_tables(conn: sqlite3.Connection):
         throws                  TEXT,           -- 'L' / 'R' (the opposing pitcher)
 
         -- Provenance (added 2026-05-03)
-        weather_source          TEXT,           -- 'open_meteo' / 'dome_default' /
+        weather_source          TEXT,           -- 'open_meteo' / 'open_meteo_stored' / 'dome_default' /
                                                 -- 'coords_missing_default' / 'api_failed_default'
         barrel_pct_source       TEXT,           -- 'statcast' / 'synthetic_hr_per_pa' /
                                                 -- 'season_batting_fallback' / 'career_shrunk'

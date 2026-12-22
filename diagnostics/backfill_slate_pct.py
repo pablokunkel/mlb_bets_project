@@ -64,8 +64,7 @@ from pathlib import Path
 _THIS = Path(__file__).resolve()
 sys.path.insert(0, str(_THIS.parent.parent))
 
-from score_batters import percentile_rank_dict
-from pitcher_profile import effective_hr9, effective_era, effective_k9
+from score_batters import percentile_rank_dict, pitcher_vulnerability_raw
 from etl.db import DB_PATH
 
 # Default DB path. Resolve via etl.db.DB_PATH (HR_BETS_DB env var first,
@@ -125,47 +124,23 @@ def _seed_park_by_overall() -> dict[float, tuple[float, float, float]]:
 
 
 def _compute_pitcher_vuln_raw(p: dict) -> float | None:
-    """Replicate compute_slate_context's pitcher vulnerability composite.
-
-    Returns the raw value to feed into percentile_rank_dict, or None when
-    fewer than 2 measured signals are available (mirrors the production
-    `if len(components) < 2: continue` skip).
+    """Production's pitcher_vulnerability_raw, fed from a pick_inputs row.
 
     Does NOT replay the low-IP pull-toward-neutral nudge because `ip` isn't
     persisted in pick_inputs. Affects only pitchers with measured ip<10
     (rare). Documented divergence from production.
     """
-    components: list[float] = []
-    hr9 = effective_hr9(
-        p.get("pitcher_hr_per_9"),
-        p.get("pitcher_recent_hr9_21d"),
-        p.get("pitcher_recent_starts_21d"),
-    )
-    if hr9 is not None and hr9 > 0:
-        components.append(hr9 * 30.0)
-    era = effective_era(
-        p.get("pitcher_era"),
-        p.get("pitcher_recent_era_21d"),
-        p.get("pitcher_recent_starts_21d"),
-    )
-    if era is not None and era > 0:
-        components.append(era * 5.0)
-    hh = p.get("pitcher_hh_pct")
-    if hh is not None and hh > 0:
-        components.append(hh * 0.6)
-    k9 = effective_k9(
-        p.get("pitcher_k_per_9"),
-        p.get("pitcher_recent_k9_21d"),
-        p.get("pitcher_recent_starts_21d"),
-    )
-    if k9 is not None and k9 > 0:
-        components.append(-k9 * 2.0)
-    fb_pct = p.get("pitcher_fb_pct_allowed")
-    if fb_pct is not None:
-        components.append((fb_pct - 35) * 0.8)
-    if len(components) < 2:
-        return None
-    return sum(components)
+    return pitcher_vulnerability_raw({
+        "hr_per_9": p.get("pitcher_hr_per_9"),
+        "recent_hr9_21d": p.get("pitcher_recent_hr9_21d"),
+        "recent_starts_21d": p.get("pitcher_recent_starts_21d"),
+        "era": p.get("pitcher_era"),
+        "recent_era_21d": p.get("pitcher_recent_era_21d"),
+        "hard_hit_pct_allowed": p.get("pitcher_hh_pct"),
+        "k_per_9": p.get("pitcher_k_per_9"),
+        "recent_k9_21d": p.get("pitcher_recent_k9_21d"),
+        "fb_pct_allowed": p.get("pitcher_fb_pct_allowed"),
+    })
 
 
 def _backfill_one_date(conn: sqlite3.Connection, date_str: str,

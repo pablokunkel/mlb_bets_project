@@ -20,14 +20,8 @@ Usage:
 
 import argparse
 import sys
-import time
 from datetime import datetime
 from pathlib import Path
-
-try:
-    from zoneinfo import ZoneInfo  # Python 3.9+
-except ImportError:  # pragma: no cover
-    from backports.zoneinfo import ZoneInfo  # type: ignore
 
 import requests
 
@@ -40,12 +34,6 @@ from etl.db import (
 
 MLB_API = "https://statsapi.mlb.com/api/v1"
 BDFED_API = "https://bdfed.stitch.mlbinfra.com/bdfed/matchup"
-
-DOME_STADIUMS = {
-    "Tropicana Field", "Chase Field", "American Family Field",
-    "Minute Maid Park", "Globe Life Field", "Rogers Centre",
-    "T-Mobile Park", "loanDepot park",
-}
 
 VENUE_COORDS = {
     "Angel Stadium": (33.8003, -117.8827),
@@ -437,86 +425,29 @@ def fetch_roster_status(conn, games: list[dict], date_str: str):
 # ---------------------------------------------------------------------------
 
 def fetch_weather(conn, games: list[dict], date_str: str):
-    """Fetch weather for each venue and update daily_slate."""
+    """Fetch weather for each venue and update daily_slate.
+
+    generate_picks falls back to these rows when its own forecast call fails
+    (load_stored_forecasts), and reads a NULL humidity_pct as "no real
+    forecast". Defaults must therefore leave humidity_pct NULL.
+    """
+    from fetch_daily_data import get_weather  # lazy: heavy module
+
     print("\n  [3/4] Fetching weather...")
 
     ok = 0
     for g in games:
-        venue = g["venue"]
-
-        if venue in DOME_STADIUMS:
-            conn.execute("""
-                UPDATE daily_slate
-                SET temperature_f=72, wind_mph=0, wind_dir_deg=0, dome=1
-                WHERE game_pk=? AND date=?
-            """, (g["game_pk"], date_str))
-            ok += 1
+        wx = get_weather(g["venue"], g.get("game_time", ""))
+        if wx["_source"] == "coords_missing_default":
             continue
-
-        coords = VENUE_COORDS.get(venue)
-        if not coords:
-            continue
-
-        lat, lon = coords
-        tz_name = VENUE_TZ.get(venue, "America/New_York")
-        game_time = g.get("game_time", "")
-
-        try:
-            # Convert UTC game time → venue-local time so the date and hour
-            # we query Open-Meteo with match the local broadcast day.
-            dt_utc = datetime.fromisoformat(game_time.replace("Z", "+00:00"))
-            dt_local = dt_utc.astimezone(ZoneInfo(tz_name))
-            game_date = dt_local.strftime("%Y-%m-%d")
-            game_hour = dt_local.hour
-
-            # 30s timeout + one retry on transient errors. Open-Meteo's free
-            # tier appears to deprioritize GitHub Actions egress IPs; 10s was
-            # causing 5-8 venue failures per run (see fetch_daily_data.get_weather).
-            resp = None
-            for attempt in range(2):
-                try:
-                    resp = requests.get("https://api.open-meteo.com/v1/forecast", params={
-                        "latitude": lat, "longitude": lon,
-                        "hourly": "temperature_2m,windspeed_10m,winddirection_10m,relativehumidity_2m",
-                        "start_date": game_date, "end_date": game_date,
-                        "temperature_unit": "fahrenheit", "windspeed_unit": "mph",
-                        "timezone": tz_name,
-                    }, timeout=30)
-                    resp.raise_for_status()
-                    break
-                except (requests.Timeout, requests.ConnectionError):
-                    if attempt == 0:
-                        time.sleep(1.5)
-                        continue
-                    raise
-            hourly = resp.json().get("hourly", {})
-
-            temps = hourly.get("temperature_2m", []) or [68]
-            winds = hourly.get("windspeed_10m", []) or [5]
-            wind_dirs = hourly.get("winddirection_10m", []) or [0]
-            humidities = hourly.get("relativehumidity_2m", []) or [50]
-
-            idx = max(0, min(game_hour, len(temps) - 1))
-            temp = temps[idx]
-            wind = winds[idx]
-            wind_dir = wind_dirs[idx] if idx < len(wind_dirs) else 0
-            humidity = humidities[idx] if idx < len(humidities) else 50
-
-            conn.execute("""
-                UPDATE daily_slate
-                SET temperature_f=?, wind_mph=?, wind_dir_deg=?, humidity_pct=?, dome=0
-                WHERE game_pk=? AND date=?
-            """, (temp, wind, wind_dir, humidity, g["game_pk"], date_str))
+        conn.execute("""
+            UPDATE daily_slate
+            SET temperature_f=?, wind_mph=?, wind_dir_deg=?, humidity_pct=?, dome=?
+            WHERE game_pk=? AND date=?
+        """, (wx["temperature_f"], wx["wind_mph"], wx["wind_direction_deg"],
+              wx.get("humidity_pct"), int(wx["dome"]), g["game_pk"], date_str))
+        if wx["_source"] != "api_failed_default":
             ok += 1
-
-        except Exception as e:
-            print(f"    [WEATHER] {venue}: {e}")
-            # Default weather (neutral)
-            conn.execute("""
-                UPDATE daily_slate
-                SET temperature_f=68, wind_mph=5, wind_dir_deg=0, dome=0
-                WHERE game_pk=? AND date=?
-            """, (g["game_pk"], date_str))
 
     conn.commit()
     print(f"  [4/4] Done. Weather fetched for {ok}/{len(games)} games.")

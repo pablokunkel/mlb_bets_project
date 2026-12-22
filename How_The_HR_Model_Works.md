@@ -29,7 +29,7 @@ Before anything can be scored, the model has to know what games are being played
 - **Weather** comes from Open-Meteo, a free forecast API. We look up the ballpark's coordinates, convert first-pitch to the stadium's local timezone, and pull the hourly temperature, wind speed, wind direction (meteorological "from" convention), and humidity. Domes are flagged so weather scoring can return a flat neutral instead of fictional readings.
 - **Park factors** come from a curated table stored in our own database. Each park has an overall HR factor, a left-handed batter HR factor, and a right-handed batter HR factor. 100 is league average, 130 is Coors, 82 is Oracle Park.
 - **Pitcher season stats** (ERA, HR/9, hard-hit percentage allowed, strikeout rate) come from the MLB Stats API.
-- **Pitcher fly-ball percentage allowed** and **batter xwOBA on contact** come from Baseball Savant via bulk CSV downloads.
+- **Pitcher exit velocity allowed on fly balls and line drives** (stored as `fb_pct_allowed`) and **batter xwOBA on contact** come from Baseball Savant via bulk CSV downloads.
 - **Pitcher "arsenals"** (average fastball velo, pitch mix, spin rate, release extension) come from Baseball Savant Statcast pitch-by-pitch data, cached for a week.
 - **Every HR the batter has hit over the last 18 months** — the pitcher who gave it up, the pitch type, the velo, the spin — is stored in our database. This feeds the archetype matching explained later.
 - **Vegas implied team totals** come from the-odds-api.com (DraftKings book). The game total is split between the two teams, weighted by the moneyline-implied win probability, and used as a "this team is expected to score a lot" signal.
@@ -119,7 +119,7 @@ A second related flag, `USE_CAREER_PRIOR`, exists in `score_batters.py` (off by 
 
 This is the smartest factor. When archetype data is available (the daily path with `USE_PER_PLAYER_STATCAST=True`), it has up to four signals blended in equal weight:
 
-**Signal A: Pitcher vulnerability.** Combines HR/9, ERA, hard-hit percentage allowed, strikeout rate, and fly-ball percentage allowed. An ace gets a vulnerability score of 10-15; a back-end starter gets 70-80. All within-slate-percentile-ranked so the day's best matchup is always near 100 and the worst near 0, regardless of slate quality.
+**Signal A: Pitcher vulnerability.** Combines HR/9, ERA, hard-hit percentage allowed, strikeout rate, and average exit velocity allowed on fly balls and line drives (stored as `fb_pct_allowed`, a misnomer). A missing input counts as league average. An ace gets a vulnerability score of 10-15; a back-end starter gets 70-80. All within-slate-percentile-ranked so the day's best matchup is always near 100 and the worst near 0, regardless of slate quality.
 
 Vulnerability inputs use a season + recent-window blend (`effective_hr9` / `effective_era` / `effective_k9` in `pitcher_profile.py`, added 2026-05-13 for HR/9 and extended 2026-05-21 to ERA + K/9). When the pitcher has 2+ starts in the configured recent window, the recent value blends in at 0.60 weight against the season number. Catches collapsed-form pitchers whose season aggregate hasn't caught up yet (e.g., Brady Singer on 2026-05-12: season HR/9 of 1.89 vs. recent 3.07 across 4 starts — effective HR/9 lands at 2.6, properly midway). The recency window is configurable (`PITCHER_RECENT_WINDOW_TYPE` = "days" | "starts", `PITCHER_RECENT_WINDOW_N` defaulting to 21 days) — alternate windows tunable via the B4 backtest harness.
 
@@ -175,7 +175,7 @@ Weight history: the v1 regression refit pushed form's weight from ~0.15 to ~0.28
 
 "Is the weather helping or hurting HRs today?"
 
-Domes return a flat neutral score (50). Outdoor games combine three signals:
+Domes, and games whose forecast could not be fetched, return a flat neutral score (50) and are left out of the within-slate ranking. Outdoor games combine three signals:
 
 **Temperature.** Piecewise curve calibrated to MLB HR/temperature data. Below 50°F: cold dense air kills carry (score 25 or worse). 68°F is neutral (50). 85°F is a real boost (72). 95°F+ is the kind of heat that turns warning track outs into souvenirs (88+).
 

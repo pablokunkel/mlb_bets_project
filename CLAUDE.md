@@ -88,10 +88,16 @@ If you "discover" one of these in passing, leave it alone:
   added AFTER A1 refit on purpose; will get reads when flags flip on
 - Weather API failures since 2026-05-12 — known (B14 in BACKLOG), GH
   Actions runner IP issue
-- `pitcher_fb_pct_allowed > 100` (23 rows) — known Savant parse bug, filed
-- `season_batting.team = '???'` for ~20 Athletics — known (C2)
 - T4-untiered NULL `barrel_pct_source` — known (B13)
 - `score_lineup_position` table anti-correlated with HR — known (B15)
+
+Two entries were removed on 2026-12-22 because they were real scoring faults:
+
+- `pitcher_fb_pct_allowed` is not a percentage. It is average exit velocity
+  (mph) allowed on fly balls and line drives, so values near 93, and above 100,
+  are valid. Do not clamp it. A missing value must score as league average.
+- The Athletics `???` team name also broke scoring: the season-stats map did not
+  know "Athletics", so their hitters were all scored on the untiered route.
 
 ## Standard agent-brief shape
 

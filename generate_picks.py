@@ -36,6 +36,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).parent))
 
 from etl.db import DB_PATH, RESULTS_DIR  # single anchor (B26)
+from revalidate_picks import classify_status
 from etl.compute_park_factors import (  # B35: DB-backed park factor read path
     load_park_factors_for_scoring,
     report_slate_park_coverage,
@@ -59,6 +60,7 @@ from fetch_daily_data import (
     get_roster,
     get_lineup,
     build_live_tiers,
+    SeasonStatsError,
     get_recent_game_log,
     get_recent_pitcher_game_log,
 )
@@ -123,7 +125,7 @@ MODE_NO_GAMES = "no_games"
 
 
 class SlateFetchError(RuntimeError):
-    """The slate could not be fetched (API error, bad payload, timeout).
+    """The slate or its season stats could not be fetched.
 
     Distinct from "there are no games today", which is a legitimate,
     zero-pick outcome rather than a failure. Raised by fetch_live_slate
@@ -378,6 +380,34 @@ def load_pitch_type_splits_lookup(date_str: str) -> dict[int, dict]:
     except Exception as e:
         print(f"  [PITCH-TYPE-SPLITS] Could not load batter_pitch_type_splits ({e}) — sub-signal inactive")
         return {}
+
+
+def load_stored_forecasts(date_str: str) -> dict[int, dict]:
+    """{game_pk: weather} saved by etl_morning, usually minutes earlier.
+
+    Backs up get_weather when its own call fails. humidity_pct is only written
+    with a real forecast, so rows without it are defaults and are skipped.
+    """
+    if not DB_PATH.exists():
+        return {}
+    try:
+        import sqlite3
+        conn = sqlite3.connect(str(DB_PATH))
+        rows = conn.execute(
+            """SELECT game_pk, temperature_f, wind_mph, wind_dir_deg, humidity_pct
+               FROM daily_slate
+               WHERE date = ? AND COALESCE(dome, 0) = 0 AND humidity_pct IS NOT NULL""",
+            (date_str,),
+        ).fetchall()
+        conn.close()
+    except Exception as e:
+        print(f"  [WEATHER] Could not load stored forecasts ({e})")
+        return {}
+    return {
+        r[0]: {"temperature_f": r[1], "wind_mph": r[2], "wind_direction_deg": r[3],
+               "humidity_pct": r[4], "dome": False, "_source": "open_meteo_stored"}
+        for r in rows
+    }
 
 
 def load_rookie_pitcher_ids(pitcher_id_map: dict, threshold: int = 300) -> set[int]:
@@ -944,6 +974,22 @@ def fetch_live_slate(
     excluded = [g for g in games if g.get("status") in EXCLUDED_GAME_STATUSES]
     games = [g for g in games if g.get("status") not in EXCLUDED_GAME_STATUSES]
 
+    # A game that has started can't be picked, and MLB's season stats and game
+    # logs already include it, so scoring it leaks the result. A date before
+    # today is a deliberate replay, where every game has started: leave it.
+    if not is_backfill and date_str >= today_str:
+        started = [g for g in games if classify_status(g.get("status")) == "started"]
+        if started:
+            games = [g for g in games if g not in started]
+            excluded += started
+            if not games:
+                # Not an off day. Raising keeps the published card up.
+                status.fail("MLB Schedule API", "Every game has already started")
+                raise SlateFetchError(
+                    f"every game on {date_str} has already started; "
+                    f"keeping the published card"
+                )
+
     if excluded:
         labels = ", ".join(
             f"{g['away_team']}@{g['home_team']} ({g['status']})" for g in excluded
@@ -975,12 +1021,24 @@ def fetch_live_slate(
     weather_data = {}
     weather_ok = 0
     weather_fail = 0
+    weather_stored = 0
+    stored_forecasts = None
     for g in games:
         venue = g["venue"]
         game_time = g.get("game_time", "")
         try:
-            weather_data[g["game_pk"]] = get_weather(venue, game_time)
-            weather_ok += 1
+            wx = get_weather(venue, game_time)
+            if wx.get("_source") == "api_failed_default":
+                if stored_forecasts is None:
+                    stored_forecasts = load_stored_forecasts(date_str)
+                if g["game_pk"] in stored_forecasts:
+                    wx = stored_forecasts[g["game_pk"]]
+                    weather_stored += 1
+                else:
+                    weather_fail += 1
+            else:
+                weather_ok += 1
+            weather_data[g["game_pk"]] = wx
         except Exception:
             is_dome = venue in DOME_STADIUMS
             weather_data[g["game_pk"]] = {
@@ -992,9 +1050,12 @@ def fetch_live_slate(
             weather_fail += 1
 
     if weather_fail == 0:
-        status.ok("Weather (Open-Meteo)", f"{weather_ok}/{len(games)} games")
+        status.ok("Weather (Open-Meteo)", f"{weather_ok + weather_stored}/{len(games)} games")
     else:
-        status.warn("Weather (Open-Meteo)", f"{weather_ok} OK, {weather_fail} defaulted")
+        status.warn("Weather (Open-Meteo)",
+                    f"{weather_ok + weather_stored} OK, {weather_fail} defaulted")
+    if weather_stored:
+        print(f"  [WEATHER] {weather_stored} game(s) use the forecast saved by etl_morning")
 
     # ── Park factor matching ──────────────────────────────────────────
     # B35 (2026-08-21): resolve through the DB-backed read path
@@ -1135,7 +1196,7 @@ def fetch_live_slate(
         if n_with_fb > 0:
             status.ok("Pitcher FB% Allowed", f"{n_with_fb}/{len(pitcher_lookup)} via bulk Savant")
         else:
-            status.warn("Pitcher FB% Allowed", "0 starters — vulnerability falls back to league avg")
+            status.warn("Pitcher FB% Allowed", "0 starters — term scored as league average")
     except Exception as e:
         status.warn("Pitcher FB% Allowed", f"Bulk fetch failed: {e}")
 
@@ -1328,12 +1389,19 @@ def fetch_live_slate(
                 _pid = _p.get("player_id")
                 if _pid:
                     lineup_player_ids.add(_pid)
-    live_tiers = build_live_tiers(date_str, lineup_player_ids=lineup_player_ids)
-    if live_tiers:
-        tier_sizes = {t: len(v) for t, v in live_tiers.items()}
-        status.ok("Live Tier Build", f"T1={tier_sizes.get(1,0)} T2={tier_sizes.get(2,0)} T3={tier_sizes.get(3,0)}")
-    else:
-        status.fail("Live Tier Build", "Failed — falling back to hardcoded 2025 tiers")
+    # Same rule as B33: no current stats means no card. The old fallback to the
+    # hardcoded 2025 tiers published a full card of last year's numbers on
+    # 2026-08-23. Those tiers are for --offline only.
+    try:
+        live_tiers = build_live_tiers(date_str, lineup_player_ids=lineup_player_ids)
+    except SeasonStatsError as e:
+        status.fail("Live Tier Build", str(e))
+        raise SlateFetchError(f"Season batting stats failed for {date_str}: {e}") from e
+    if not live_tiers:
+        status.fail("Live Tier Build", "Too few qualified batters")
+        raise SlateFetchError(f"Too few qualified batters to build tiers for {date_str}")
+    tier_sizes = {t: len(v) for t, v in live_tiers.items()}
+    status.ok("Live Tier Build", f"T1={tier_sizes.get(1,0)} T2={tier_sizes.get(2,0)} T3={tier_sizes.get(3,0)}")
 
     # B7 (2026-05-25): roster-status lookup for the IL/scratch filter.
     # Populated by etl_morning Step 2.5. Empty {} when the table is absent
@@ -1410,23 +1478,18 @@ def score_live_slate(
     batch build filters Statcast HR events to before this date (PR 4
     backfill mode). Production callers pass None.
     """
-    # Use live tiers if available, otherwise fall back to hardcoded
-    active_tiers = slate.get("live_tiers") or ALL_TIERS
+    active_tiers = slate.get("live_tiers") or {}
 
     batter_lookup = get_all_batters_lookup()
     tier_batters = active_tiers.get(tier, [])
 
-    # Map team to game — index by both full name AND abbreviation
-    team_to_game = {}
+    # Map team to its games (two on a doubleheader day), by full name AND
+    # abbreviation
+    team_to_games: dict[str, list[dict]] = {}
     for g in slate["games"]:
-        team_to_game[g["home_team"]] = g
-        team_to_game[g["away_team"]] = g
-        home_abbrev = TEAM_FULL_TO_ABBREV.get(g["home_team"])
-        away_abbrev = TEAM_FULL_TO_ABBREV.get(g["away_team"])
-        if home_abbrev:
-            team_to_game[home_abbrev] = g
-        if away_abbrev:
-            team_to_game[away_abbrev] = g
+        for team_name in (g["home_team"], g["away_team"]):
+            for key in {team_name, TEAM_FULL_TO_ABBREV.get(team_name)} - {None}:
+                team_to_games.setdefault(key, []).append(g)
 
     # Build lineup lookups: player ID → batting order, last name → batting order
     # Also build confirmed sets for the eligibility filter.
@@ -1514,18 +1577,18 @@ def score_live_slate(
 
     # Pre-filter to batters who are actually playing today
     eligible_batters = []
+    batter_games = []
     for b in tier_batters:
         if b["name"] in EXCLUDED_PLAYERS:
             continue
         batter_team = b.get("team", "")
-        game = team_to_game.get(batter_team)
-        if not game:
-            full = TEAM_ABBREV_TO_FULL.get(batter_team)
-            if full:
-                game = team_to_game.get(full)
-        if not game:
-            continue
+        games = (team_to_games.get(batter_team)
+                 or team_to_games.get(TEAM_ABBREV_TO_FULL.get(batter_team))
+                 or [])
+        # Copy per game: lineup source and status are stamped on the dict below.
+        batter_games.extend((dict(b), game) for game in games)
 
+    for b, game in batter_games:
         gpk = game["game_pk"]
         player_id = b.get("player_id", hash(b["name"]) % 1_000_000)
         last_name = b["name"].split()[-1].lower().strip()
@@ -1580,7 +1643,8 @@ def score_live_slate(
     # Batch-fetch game logs for all eligible batters. as_of_date forwards
     # the backfill cutoff so the Form windows exclude games on/after the
     # reconstructed date (look-ahead guard).
-    player_id_list = [(b["name"], pid) for b, _, pid, _ in eligible_batters]
+    player_id_list = list(dict.fromkeys(
+        (b["name"], pid) for b, _, pid, _ in eligible_batters))
     game_logs = fetch_form_data_batch(player_id_list, season, as_of_date=as_of_date)
     log_hit = sum(1 for _, _, pid, _ in eligible_batters if pid in game_logs)
     print(f"  [FORM] Fetched game logs for {log_hit}/{len(eligible_batters)} "
@@ -1944,7 +2008,8 @@ def score_untiered_starters(
 
     # Batch fetch game logs (recent form data). as_of_date forwards the
     # backfill cutoff (look-ahead guard) — same as the tiered path.
-    player_id_list = [(s[0]["name"], s[0]["player_id"]) for s in stubs]
+    player_id_list = list(dict.fromkeys(
+        (s[0]["name"], s[0]["player_id"]) for s in stubs))
     try:
         game_logs = fetch_form_data_batch(player_id_list, season, as_of_date=as_of_date)
     except Exception as e:
@@ -2191,6 +2256,26 @@ def simulate_slate(date_str, tier, config_name, rng, pf, slate_ctx: dict | None 
 # Card generation — works for both live and offline
 # ---------------------------------------------------------------------------
 
+def one_game_per_batter(board: list[dict]) -> list[dict]:
+    """Keep one row per batter on a doubleheader day, in board order.
+
+    pick_inputs is keyed (date, batter_id) and every outcomes join uses the
+    same pair, so a second row would overwrite or double-count the first.
+    Keeps the selected game, else one he starts, else the higher composite.
+    """
+    def rank(row):
+        bo = row.get("batting_order")
+        starts = isinstance(bo, int) and 1 <= bo <= 9
+        return bool(row.get("selected")), starts, row["composite"]
+
+    best: dict = {}
+    for row in board:
+        key = row.get("player_id") or row["name"]
+        if key not in best or rank(row) > rank(best[key]):
+            best[key] = row
+    return [r for r in board if best[r.get("player_id") or r["name"]] is r]
+
+
 def generate_card(date_str, combo=(3, 2, 3), force_offline=False, *, as_of_date: str | None = None):
     """
     Generate the full 8-pick card with tier blending.
@@ -2413,6 +2498,9 @@ def generate_card(date_str, combo=(3, 2, 3), force_offline=False, *, as_of_date:
 
     # Sort card by composite descending (best pick first)
     card.sort(key=lambda x: -x["composite"])
+
+    if live_slate:
+        full_board = one_game_per_batter(full_board)
 
     # Sort full board by composite descending (across all tiers)
     full_board.sort(key=lambda x: x["composite"], reverse=True)
