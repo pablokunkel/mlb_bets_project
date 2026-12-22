@@ -1598,6 +1598,74 @@ def pin_weather_retry_config() -> Result:
     )
 
 
+def pin_failed_forecast_uses_stored_one() -> Result:
+    """B14: etl_morning's forecast stands in when generate_picks' own call
+    fails; a default that etl_morning wrote after its own failure does not."""
+    import tempfile
+    import fetch_daily_data as fdd
+    import generate_picks as gp
+    from etl import etl_morning as em
+    from etl.db import create_tables, get_db
+
+    real = {"temperature_f": 88, "wind_mph": 12, "wind_direction_deg": 200,
+            "humidity_pct": 40, "dome": False, "_source": "open_meteo"}
+    failed = {"temperature_f": 68, "wind_mph": 5, "wind_direction_deg": 0,
+              "dome": False, "_source": "api_failed_default"}
+    indoor = {"temperature_f": 72, "wind_mph": 0, "wind_direction_deg": 0,
+              "dome": True, "_source": "dome_default"}
+    answers = {"Real Park": real, "Failed Park": failed, "Dome": indoor}
+    games = [{"game_pk": i, "venue": v, "game_time": "", "status": "Scheduled",
+              "home_team": "H", "away_team": "A"}
+             for i, v in enumerate(answers, start=1)]
+
+    class _Stop(Exception):
+        pass
+
+    def stop(*a, **k):
+        raise _Stop()
+
+    status = gp.DataSourceStatus()
+    seen = {}
+    orig = (fdd.get_weather, gp.get_weather, gp.get_schedule, gp.DB_PATH,
+            gp.load_park_factors_for_scoring, gp.load_stored_forecasts)
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Path(tmp) / "t.db"
+        conn = get_db(str(db))
+        try:
+            create_tables(conn)
+            conn.executemany("INSERT INTO daily_slate (game_pk, date) VALUES (?, '2026-08-01')",
+                             [(g["game_pk"],) for g in games])
+            fdd.get_weather = lambda venue, t: dict(answers[venue])
+            em.fetch_weather(conn, games, "2026-08-01")
+            conn.close()
+
+            gp.DB_PATH = db
+            stored = gp.load_stored_forecasts("2026-08-01")
+            gp.load_stored_forecasts = lambda d: seen.update(stored) or stored
+            gp.get_schedule = lambda d: games
+            gp.get_weather = lambda venue, t: dict(failed)
+            gp.load_park_factors_for_scoring = stop
+            try:
+                gp.fetch_live_slate("2026-08-01", status=status)
+            except _Stop:
+                pass
+        finally:
+            conn.close()
+            (fdd.get_weather, gp.get_weather, gp.get_schedule, gp.DB_PATH,
+             gp.load_park_factors_for_scoring, gp.load_stored_forecasts) = orig
+
+    failures = []
+    if set(seen) != {1}:
+        failures.append(f"stored forecasts for games {sorted(seen)}, want [1]")
+    elif {**seen[1], "_source": "open_meteo"} != real:
+        failures.append(f"stored forecast changed: {seen[1]}")
+    if "1 OK, 2 defaulted" not in status.format_table():
+        failures.append(f"status table: {status.format_table()}")
+    if failures:
+        return Result("failed forecast uses the stored one", Result.HALT, "; ".join(failures))
+    return Result("failed forecast uses the stored one", Result.PASS)
+
+
 def pin_backtest_form_anchors_variants_isolate() -> Result:
     """Form harness: backtest_form_anchors imports and each variant scores
     the Bader 2026-05-23 worked example correctly (hr_10g=3, iso_30g=0.186,
@@ -6167,6 +6235,7 @@ PIN_TESTS: list[Callable[[], Result]] = [
     # 2026-05-23: weather resilience (archive cache + broader retry)
     pin_weather_archive_cache_roundtrip,
     pin_weather_retry_config,
+    pin_failed_forecast_uses_stored_one,
     # 2026-05-23: Form anchor + weighting backtest harness
     pin_backtest_form_anchors_variants_isolate,
     # 2026-05-25: B7 — IL / scratch filter
