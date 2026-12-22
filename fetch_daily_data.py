@@ -928,7 +928,7 @@ def build_live_tiers(
     cur_start = max(opening_day_approx, datetime(season, 1, 1))
     cur_start_str = cur_start.strftime("%Y-%m-%d")
 
-    print(f"  [TIERS] Pulling {season} season stats: {cur_start_str} → {date_str}")
+    print(f"  [TIERS] Pulling {season} season stats: {cur_start_str} -> {date_str}")
     cur_splits = _fetch_season_batting_splits(cur_start_str, date_str)
     cur_batters = _splits_to_batters(cur_splits)
     cur_by_id = {b["player_id"]: b for b in cur_batters}
@@ -942,7 +942,7 @@ def build_live_tiers(
     prior_start_str = prior_start.strftime("%Y-%m-%d")
     prior_end_str = prior_end.strftime("%Y-%m-%d")
 
-    print(f"  [TIERS] Pulling {season - 1} backfill: {prior_start_str} → {prior_end_str}")
+    print(f"  [TIERS] Pulling {season - 1} backfill: {prior_start_str} -> {prior_end_str}")
     prior_splits = _fetch_season_batting_splits(prior_start_str, prior_end_str)
     prior_batters = _splits_to_batters(prior_splits)
     prior_by_id = {b["player_id"]: b for b in prior_batters}
@@ -1025,7 +1025,7 @@ def build_live_tiers(
         print(f"  [TIERS] Only {n} qualified batters — not enough for tiers")
         return None
 
-    print(f"  [TIERS] {n} qualified batters (≥{min_games} games, ≥1 HR, "
+    print(f"  [TIERS] {n} qualified batters (>={min_games} games, >=1 HR, "
           f"current-season OR in-lineup), ranked by HR/PA")
 
     # ── Step 5: adaptive tier sizing with floors ──────────────────────
