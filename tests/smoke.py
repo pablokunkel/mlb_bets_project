@@ -5362,11 +5362,66 @@ def pin_revalidate_classify_status() -> Result:
              ("Scheduled", "pending"), ("Pre-Game", "pending"), ("Warmup", "pending"),
              ("Delayed Start: Rain", "pending"), ("", "pending"), (None, "pending"),
              ("In Progress", "started"), ("Final", "started"), ("Game Over", "started"),
-             ("Completed Early: Rain", "started"), ("Manager challenge", "started")]
+             ("Completed Early: Rain", "started"), ("Manager challenge", "started"),
+             ("Delayed: Rain", "started"), ("Delayed", "started")]
     bad = [(st, c(st), want) for st, want in cases if c(st) != want]
     if bad:
         return Result("revalidate.classify_status", Result.HALT, f"{bad}")
     return Result("revalidate.classify_status", Result.PASS, f"{len(cases)} states")
+
+
+def pin_started_games_are_not_scored() -> Result:
+    """A live run drops games in progress or final, fails loud when none are
+    left, and still replays past dates."""
+    import generate_picks as gp
+    from datetime import datetime as _dt
+
+    class _Stop(Exception):
+        pass
+
+    today = _dt.now().strftime("%Y-%m-%d")
+
+    def survivors(date_str, states, as_of=None):
+        """How many games get past the status filter, or the exception name."""
+        seen = []
+        games = [
+            {"game_pk": i, "status": s, "home_team": f"H{i}", "away_team": f"A{i}",
+             "venue": "Fenway Park", "game_time": ""}
+            for i, s in enumerate(states)
+        ]
+        orig = gp.get_schedule, gp.get_weather, gp.load_park_factors_for_scoring
+
+        def stop():
+            raise _Stop()
+
+        gp.get_schedule = lambda d: games
+        gp.get_weather = lambda v, t: {}
+        gp.load_park_factors_for_scoring = stop
+        orig_norm = gp.normalize_venue
+        gp.normalize_venue = lambda v: seen.append(v) or v
+        try:
+            gp.fetch_live_slate(date_str, as_of_date=as_of)
+        except _Stop:
+            return len(seen)
+        except gp.SlateFetchError:
+            return "SlateFetchError"
+        finally:
+            gp.get_schedule, gp.get_weather, gp.load_park_factors_for_scoring = orig
+            gp.normalize_venue = orig_norm
+        return "returned"
+
+    mixed = ["Final", "In Progress", "Delayed: Rain", "Warmup", "Scheduled",
+             "Delayed Start: Rain"]
+    checks = [
+        ("mixed slate", survivors(today, mixed), 3),
+        ("all started", survivors(today, ["Final", "In Progress"]), "SlateFetchError"),
+        ("past date", survivors("2026-08-01", ["Final", "Final"]), 2),
+        ("backfill", survivors("2026-08-01", ["Final"], as_of="2026-08-01"), 1),
+    ]
+    bad = [f"{n}: got {got!r}, want {want!r}" for n, got, want in checks if got != want]
+    if bad:
+        return Result("started games are not scored", Result.HALT, "; ".join(bad))
+    return Result("started games are not scored", Result.PASS)
 
 
 def pin_revalidate_plan_swaps_scratched_and_dead() -> Result:
@@ -6174,6 +6229,7 @@ PIN_TESTS: list[Callable[[], Result]] = [
     pin_heatmap_sharding_round_trip,
     # 2026-09-07: pre-game pick revalidation
     pin_revalidate_classify_status,
+    pin_started_games_are_not_scored,
     pin_revalidate_plan_swaps_scratched_and_dead,
     pin_revalidate_is_fail_soft,
     # 2026-08-21: audit P1-3 + B29 — full_board must carry the columns
