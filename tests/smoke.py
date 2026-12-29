@@ -5737,6 +5737,32 @@ def pin_fetch_pick_odds_board_candidates() -> Result:
 # B40 (2026-09-11): market edge — odds arithmetic, calibration, edge card
 # ---------------------------------------------------------------------------
 
+def pin_track_record_export() -> Result:
+    """track_record.json: live picks only, each compared with the whole board,
+    and factor ends that keep tied scores together."""
+    from export_track_record import REPLAY_END, build_track_record
+    live = "2026-05-01"
+    cells = {str(i): {live: {"ab": 4, "hr": int(i > 900), "rk": 1001 - i, "c": float(i),
+                             "sel": 1 if i > 992 else None, "f": {"pw": float(i), "pk": 50.0}}}
+             for i in range(1, 1001)}
+    cells["1"][REPLAY_END] = {"ab": 4, "hr": 1, "rk": 1, "c": 99.0, "sel": 1}
+    data = {"generated": "t", "cells": cells,
+            "batters": [{"id": i, "name": f"H{i}", "team": "A"} for i in range(1, 1001)]}
+    t = build_track_record(data)
+    power = next(f for f in t["factors"] if f["key"] == "pw")
+    want = {
+        "replayed pick left out": t["picks"] == [8, 8] and t["from"] == live,
+        "board tally": t["board"] == [1000, 100],
+        "rank bands cover the board": sum(r["tally"][0] for r in t["ranks"]) == 1000,
+        "power ends": power["low"] == [200, 0] and power["high"] == [200, 100],
+        "constant factor dropped": all(f["key"] != "pk" for f in t["factors"]),
+    }
+    bad = [k for k, ok in want.items() if not ok]
+    if bad:
+        return Result("track_record.json export", Result.HALT, "; ".join(bad))
+    return Result("track_record.json export", Result.PASS, f"{len(want)} checks")
+
+
 def pin_market_edge_odds_math() -> Result:
     """american_to_implied / devig / unit_pl are the textbook formulas."""
     import market_edge as me
@@ -6319,6 +6345,7 @@ PIN_TESTS: list[Callable[[], Result]] = [
     pin_hr_prop_odds_table_exists,
     pin_fetch_pick_odds_name_matching,
     pin_fetch_pick_odds_is_fail_soft,
+    pin_track_record_export,
     pin_market_edge_odds_math,
     pin_market_edge_platt_and_edge_card,
     pin_fetch_pick_odds_board_candidates,

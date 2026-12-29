@@ -1990,17 +1990,6 @@
       font-weight: 600; letter-spacing: -0.01em;
     }
 
-    /* Top hitters */
-    .hitter-row {
-      display: flex; align-items: center; gap: 12px;
-      padding: 8px 0; border-bottom: 1px solid var(--border);
-    }
-    .hitter-row:last-child { border-bottom: none; }
-    .hitter-rank { width: 24px; font-size: 13px; color: var(--text-muted); text-align: center; }
-    .hitter-name { flex: 1; font-size: 14px; font-weight: 500; }
-    .hitter-team { font-size: 12px; color: var(--text-muted); width: 36px; }
-    .hitter-stat { font-size: 13px; font-weight: 600; width: 60px; text-align: right; }
-
     /* Loading / empty */
     .loading { text-align: center; padding: 60px 20px; color: var(--text-muted); }
     .empty { text-align: center; padding: 40px; color: var(--text-muted); font-size: 14px; }
@@ -2636,10 +2625,15 @@
     </div>
 
     <!-- PERFORMANCE -->
-    <div class="panel newspaper" id="panel-stats">
-      <!-- Masthead removed 2026-05-01 per Pablo's call — kept the rest of the
-           newspaper styling (serif headlines, italic deks, ledger stat strip). -->
-      <div class="stat-row" id="perfStats"></div>
+    <div class="panel" id="panel-stats">
+      <!-- Top half: tabs/performance.js, data from export_track_record.py.
+           The folded diagnostics are drawn by renderPerformance() the first
+           time they are opened. -->
+      <link rel="stylesheet" href="tabs/performance.css" />
+      <div id="pfRoot"><div class="loading">Loading performance...</div></div>
+      <details class="pf-more" id="pfMore">
+      <summary>Model diagnostics <span>for tuning the score</span></summary>
+      <div class="newspaper">
       <div class="chart-container" id="marketEdgeBox">
         <h3>Market Edge: Model Probability vs the Book</h3>
         <div style="font-size:11px;color:var(--text-muted);margin-bottom:8px">
@@ -2668,10 +2662,6 @@
           shouldn't be carrying composite weight.
         </div>
         <div id="backtestAccuracy"><div class="loading">Loading factor accuracy…</div></div>
-      </div>
-      <div class="chart-container">
-        <h3>Factor Score Trends (Selected Picks)</h3>
-        <canvas id="factorChart" height="220"></canvas>
       </div>
       <div class="chart-container">
         <h3>Composite Score → HR Rate (full board, all dates)</h3>
@@ -2801,10 +2791,9 @@
         </div>
         <div id="pickComposition"><div class="loading">Loading...</div></div>
       </div>
-      <div class="chart-container">
-        <h3>Top Hitters (3+ picks)</h3>
-        <div id="topHitters"><div class="loading">Loading...</div></div>
       </div>
+      </details>
+      <script src="tabs/performance.js"></script>
     </div>
   </div>
 
@@ -3866,13 +3855,14 @@
         </div>`;
     }
 
+    // Draws the folded diagnostics. A no-op until they are open: the charts
+    // need a visible canvas to size themselves (tabs/performance.js calls it).
     async function renderPerformance() {
+      if (!document.getElementById('pfMore').open) return;
       const perf = await fetchJSON('performance');
-      const trends = await fetchJSON('factor_trends');
       const backtest = await fetchJSON('factor_accuracy');
 
       if (!perf) {
-        document.getElementById('perfStats').innerHTML = '<div class="empty">No performance data yet. Run outcomes ETL first.</div>';
         return;
       }
       // (Masthead JS removed 2026-05-01 — masthead element no longer in DOM.)
@@ -3892,95 +3882,6 @@
         console.error('renderMarketEdge failed:', e);
         const m = document.getElementById('marketEdge');
         if (m) m.innerHTML = '<div class="empty">Market edge panel failed to render — see console.</div>';
-      }
-
-      const o = perf.overall;
-      document.getElementById('perfStats').innerHTML = `
-        <div class="stat-card"><div class="label">Total Picks</div><div class="value accent">${o.total_picks}</div></div>
-        <div class="stat-card"><div class="label">HR Hits</div><div class="value green">${o.hits}</div></div>
-        <div class="stat-card"><div class="label">Hit Rate</div><div class="value" style="color:${o.hit_rate > 12 ? 'var(--green)' : 'var(--orange)'}">${o.hit_rate}%</div></div>
-        <div class="stat-card"><div class="label">Hit Streak</div><div class="value orange">${perf.current_hit_streak_days}d</div></div>
-        <div class="stat-card"><div class="label">Avg Comp (Hits)</div><div class="value">${perf.composite_analysis.avg_hit_composite || '-'}</div></div>
-        <div class="stat-card"><div class="label">Avg Comp (Miss)</div><div class="value" style="color:var(--text-muted)">${perf.composite_analysis.avg_miss_composite || '-'}</div></div>
-      `;
-
-      // Factor trend chart
-      if (trends && trends.trends && trends.trends.length > 0) {
-        const t = trends.trends;
-        const ctx2 = document.getElementById('factorChart').getContext('2d');
-
-        // Find the index of the legacy -> v2 model boundary so we can
-        // draw a dashed vertical line + label there. The export tags each
-        // day with model_version; boundary_date is in the JSON too.
-        const boundaryDate = trends.model_boundary_date || '2026-04-16';
-        let boundaryIdx = -1;
-        for (let i = 0; i < t.length; i++) {
-          if (t[i].date >= boundaryDate) { boundaryIdx = i; break; }
-        }
-
-        // Custom plugin: draws a dashed vertical line at boundaryIdx with
-        // a "v2 model" label. Chart.js 4 doesn't include annotations
-        // by default and we don't want to pull in another CDN script.
-        const boundaryLinePlugin = {
-          id: 'modelBoundary',
-          afterDatasetsDraw(chart) {
-            if (boundaryIdx < 1) return;
-            const xScale = chart.scales.x;
-            const yScale = chart.scales.y;
-            const x = xScale.getPixelForValue(boundaryIdx);
-            const ctx = chart.ctx;
-            ctx.save();
-            ctx.strokeStyle = '#a78bfa';
-            ctx.lineWidth = 1.5;
-            ctx.setLineDash([4, 3]);
-            ctx.beginPath();
-            ctx.moveTo(x, yScale.top);
-            ctx.lineTo(x, yScale.bottom);
-            ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.fillStyle = '#a78bfa';
-            ctx.font = '10px system-ui, sans-serif';
-            ctx.textAlign = 'left';
-            ctx.fillText('v2 model', x + 4, yScale.top + 11);
-            ctx.restore();
-          },
-        };
-
-        new Chart(ctx2, {
-          type: 'line',
-          data: {
-            labels: t.map(d => d.date.slice(5)),
-            datasets: [
-              { label: 'Power', data: t.map(d => d.avg_power), borderColor: '#f97316', borderWidth: 2, tension: 0.3, pointRadius: 2 },
-              { label: 'Matchup', data: t.map(d => d.avg_matchup), borderColor: '#8b5cf6', borderWidth: 2, tension: 0.3, pointRadius: 2 },
-              { label: 'Form', data: t.map(d => d.avg_form), borderColor: '#22c55e', borderWidth: 2, tension: 0.3, pointRadius: 2 },
-              { label: 'Lineup', data: t.map(d => d.avg_lineup), borderColor: '#ec4899', borderWidth: 2, tension: 0.3, pointRadius: 2 },
-              { label: 'Park', data: t.map(d => d.avg_park), borderColor: '#06b6d4', borderWidth: 1.5, tension: 0.3, pointRadius: 1, borderDash: [4,2] },
-              { label: 'Weather', data: t.map(d => d.avg_weather), borderColor: '#eab308', borderWidth: 1.5, tension: 0.3, pointRadius: 1, borderDash: [4,2] },
-            ]
-          },
-          options: {
-            responsive: true,
-            interaction: { mode: 'index', intersect: false },
-            scales: {
-              x: {
-                ticks: {
-                  color: '#8b949e', font: { size: 10 },
-                  // 2026-05-23: cap X-axis labels at ~10 so the dates don't
-                  // crowd into each other; data points and tooltips still
-                  // show every day. autoSkip means Chart.js picks ~evenly
-                  // spaced labels.
-                  autoSkip: true,
-                  maxTicksLimit: 10,
-                },
-                grid: { color: '#30363d' }
-              },
-              y: { min: 0, max: 100, ticks: { color: '#8b949e' }, grid: { color: '#30363d' } }
-            },
-            plugins: { legend: { labels: { color: '#e6edf3', font: { size: 11 } } } }
-          },
-          plugins: [boundaryLinePlugin],
-        });
       }
 
       // Composite score distribution chart with HR rate overlay
@@ -4085,23 +3986,6 @@
       if (perf.archetype_dampening)      renderArchetypeDampening(perf.archetype_dampening);
       if (perf.pick_composition)         renderPickComposition(perf.pick_composition);
       bindBandChips();
-
-      // Top hitters
-      if (perf.top_hitters && perf.top_hitters.length > 0) {
-        let html = '';
-        perf.top_hitters.forEach((h, i) => {
-          const rate = h.times_picked > 0 ? Math.round(h.times_hit / h.times_picked * 100) : 0;
-          html += `<div class="hitter-row">
-            <div class="hitter-rank">${i + 1}</div>
-            <div class="hitter-name">${h.name}</div>
-            <div class="hitter-team">${h.team}</div>
-            <div class="hitter-stat">${h.times_hit}/${h.times_picked}</div>
-            <div class="hitter-stat" style="color:${rate > 15 ? 'var(--green)' : 'var(--text-muted)'}">${rate}%</div>
-            <div class="hitter-stat" style="color:var(--text-muted)">${h.avg_composite}</div>
-          </div>`;
-        });
-        document.getElementById('topHitters').innerHTML = html;
-      }
     }
 
     // ── Band selector for factor decomposition (composite OR rank) ──
