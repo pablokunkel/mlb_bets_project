@@ -38,9 +38,11 @@ from __future__ import annotations
 
 import math
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import numpy as np
+
+from site_window import window_start
 
 # One-sided Over lines carry the whole hold. A two-way HR prop at +300/-400
 # is 0.25 + 0.80 = 1.05 of probability; the Over's fair share is 0.25/1.05.
@@ -361,8 +363,8 @@ def compute_from_rows(train_x, train_y, rows: list[dict], overround: float = HR_
 
 
 def compute_market_edge(conn: sqlite3.Connection, days: int = 60) -> dict:
-    since = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
     try:
+        since = window_start(conn, days)
         x, y = load_training(conn)
         rows = load_priced_board(conn, since)
     except sqlite3.OperationalError as e:

@@ -5450,6 +5450,30 @@ def pin_fetch_pick_odds_name_matching() -> Result:
 # 2026-09-07: pre-game pick revalidation (audit P0-1 / P1-4)
 # ---------------------------------------------------------------------------
 
+def pin_site_window_holds_in_offseason() -> Result:
+    """Rolling site windows count from today in season, and from the last
+    outcomes date once games have stopped for over a week."""
+    import sqlite3
+    from datetime import datetime as _dt
+    from site_window import window_start
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE outcomes (date TEXT)")
+    empty = window_start(conn, 60, _dt(2026, 12, 28))
+    conn.execute("INSERT INTO outcomes VALUES ('2026-10-28')")
+    want = {
+        "no outcomes: from today": empty == "2026-10-29",
+        "next morning: from today": window_start(conn, 60, _dt(2026, 10, 29, 12)) == "2026-08-30",
+        "a week idle: from today": window_start(conn, 60, _dt(2026, 11, 4)) == "2026-09-05",
+        "December: from the last game": window_start(conn, 60, _dt(2026, 12, 28)) == "2026-08-30",
+        "next March: unchanged": window_start(conn, 60, _dt(2027, 3, 20)) == "2026-08-30",
+    }
+    conn.close()
+    bad = [k for k, ok in want.items() if not ok]
+    if bad:
+        return Result("site windows hold in the offseason", Result.HALT, "; ".join(bad))
+    return Result("site windows hold in the offseason", Result.PASS, f"{len(want)} checks")
+
+
 def pin_revalidate_classify_status() -> Result:
     """detailedState -> dead / pending / started families."""
     from revalidate_picks import classify_status as c
@@ -6418,6 +6442,7 @@ PIN_TESTS: list[Callable[[], Result]] = [
     pin_heatmap_sharding_round_trip,
     pin_hitters_export_compact,
     # 2026-09-07: pre-game pick revalidation
+    pin_site_window_holds_in_offseason,
     pin_revalidate_classify_status,
     pin_started_games_are_not_scored,
     pin_revalidate_plan_swaps_scratched_and_dead,
