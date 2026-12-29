@@ -24,7 +24,7 @@ import os
 import sqlite3
 import sys
 import tempfile
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from etl.db import get_db, create_tables, RESULTS_DIR, SITE_DATA_DIR
 from score_batters import WEIGHT_CONFIGS
 from market_edge import compute_market_edge  # B40 (2026-09-11)
+from site_window import window_start
 
 
 def atomic_write_json(path: Path, data, indent: int = 2) -> None:
@@ -466,7 +467,7 @@ def export_latest_picks(conn, out_dir: Path):
 def export_history(conn, out_dir: Path, days: int = 60):
     """Export daily pick history with outcomes."""
 
-    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    cutoff = window_start(conn, days)
 
     rows = conn.execute("""
         SELECT
@@ -714,7 +715,7 @@ def _factor_diagnostic(conn, days: int = 30) -> dict:
     with a 15+ point gap is doing real work. Used by the dashboard to
     show "where the model lifts HR hitters" so we can tune what's broken.
     """
-    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    cutoff = window_start(conn, days)
 
     rows = conn.execute("""
         SELECT
@@ -780,7 +781,7 @@ def _factor_decomp(conn, days: int = 30,
     pre-date the table). The dashboard's factor decomp section reads this
     to render mini-charts per factor.
     """
-    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    cutoff = window_start(conn, days)
 
     # Confirm pick_inputs exists (it will after create_tables is called)
     has_table = conn.execute(
@@ -1042,7 +1043,7 @@ def _input_calibration(conn, days: int = 60) -> dict:
       - Score climbs where HR rate flat → score rewarding noise
       - Curves move opposite directions → score function backwards
     """
-    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    cutoff = window_start(conn, days)
 
     has_table = conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='pick_inputs'"
@@ -1182,7 +1183,7 @@ def _dome_vs_outdoor(conn, days: int = 60) -> dict:
     it's a quirk of the weather scoring (dome → fixed 50, neutral, never
     risks a negative wind alignment).
     """
-    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    cutoff = window_start(conn, days)
 
     rows = conn.execute("""
         SELECT
@@ -1260,7 +1261,7 @@ def _pick_composition(conn, days: int = 60) -> dict:
     backfill_pick_inputs.py couldn't always join daily_slate on game_pk.
     Joining at query time uses whatever data exists in any source table.
     """
-    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    cutoff = window_start(conn, days)
 
     # Determine current season for park_factors lookup
     season = datetime.now().year
@@ -1358,7 +1359,7 @@ def _temp_humidity_heatmap(conn, days: int = 60) -> dict:
     Outdoor games only (humidity is meaningless in domes; dome rows would
     pollute the cells with their fixed 50 weather score).
     """
-    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    cutoff = window_start(conn, days)
 
     rows = conn.execute("""
         SELECT
@@ -1481,7 +1482,7 @@ def _archetype_dampening_diagnostic(conn, days: int = 60) -> dict:
     proxied by pitcher_hr_per_9 (lower = more elite); archetype_similarity
     is direct.
     """
-    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    cutoff = window_start(conn, days)
 
     try:
         # Filter to v2-scored rows only. v1 matchup_score doesn't use archetype
@@ -1712,7 +1713,7 @@ def _wind_direction_diagnostic(conn, days: int = 60) -> dict:
     """
     from etl.wind_utils import wind_helping_factor, helping_band, HELPING_BAND_ORDER, HELPING_BAND_LABELS
 
-    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    cutoff = window_start(conn, days)
 
     try:
         rows = conn.execute("""
@@ -1783,7 +1784,7 @@ def _wind_direction_diagnostic(conn, days: int = 60) -> dict:
 def export_factor_trends(conn, out_dir: Path, days: int = 30):
     """Export per-factor daily averages for trend charts."""
 
-    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    cutoff = window_start(conn, days)
 
     rows = conn.execute("""
         SELECT
@@ -1835,7 +1836,7 @@ def export_hr_leaderboard(conn, out_dir, days=14, top_n=40):
         ],
       }
     """
-    cutoff = (datetime.now() - timedelta(days=days - 1)).strftime("%Y-%m-%d")
+    cutoff = window_start(conn, days - 1)
 
     # Top batters by total HRs in window. Group on batter_id only — name
     # variants (diacritics, suffix changes, encoding) caused some hitters to
@@ -1935,7 +1936,7 @@ def export_hr_recap(conn, out_dir, days=60):
     yet, each hitter's `hrs` field is an empty list and the front-end
     gracefully degrades to "no spray data" in the diamond SVG.
     """
-    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    cutoff = window_start(conn, days)
 
     rows = conn.execute("""
         SELECT
