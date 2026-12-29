@@ -1,0 +1,70 @@
+/* History tab. Everything is prefixed hy- and uses the :root colours. */
+.hy { color: var(--ink); font-size: 14px; }
+.hy button, .hy input { font: inherit; color: inherit; }
+.hy :focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
+.hy h2 { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; }
+.hy h3 { font-size: 16px; font-weight: 700; }
+.hy-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-bottom: 16px; }
+.hy-head p, .hy-soft { color: var(--ink-soft); }
+.hy-figs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 24px; padding: 16px 0; border-block: 1px solid var(--rule); margin-bottom: 18px; }
+.hy-figs dt { font-size: 13px; color: var(--ink-soft); }
+.hy-figs dd { font-size: 26px; font-weight: 700; line-height: 1.2; }
+.hy-figs dd small { display: block; font-size: 13px; font-weight: 400; color: var(--ink-soft); }
+
+.hy-main { display: grid; grid-template-columns: minmax(0, 1fr) 396px; gap: 28px; align-items: start; }
+.hy-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 14px; min-height: 40px; }
+.hy-tools input { height: 40px; flex: 0 1 260px; padding: 0 12px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); }
+.hy-key { display: flex; align-items: center; gap: 3px; font-size: 12px; color: var(--ink-soft); }
+.hy-key i { width: 20px; height: 18px; border-radius: 3px; font-style: normal; display: grid; place-items: center; font-size: 11px; }
+.hy-key span { margin-left: 5px; }
+.hy-cal { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 20px 24px; }
+.hy-cal h4 { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+.hy-cal h4 span { font-weight: 400; color: var(--ink-soft); }
+.hy-m > div { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+.hy-d { aspect-ratio: 1; border: 0; border-radius: 4px; padding: 0; display: grid; place-items: center; font-weight: 600; cursor: pointer; font-variant-numeric: tabular-nums; }
+.hy-d.off { cursor: default; background: none; font-weight: 400; font-size: 11px; color: var(--ink-muted); }
+.hy-d:not(.off):hover { box-shadow: 0 0 0 2px var(--border-strong); }
+.hy-d[aria-pressed=true] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--navy) !important; }
+.hy-d.dim { opacity: 0.28; }
+.hy .hy-0 { background: var(--paper-2); color: var(--ink-soft); }
+.hy .hy-1 { background: #f0c9b5; color: var(--ink); }
+.hy .hy-2 { background: #e19a7d; color: var(--ink); }
+.hy .hy-3 { background: #cf6d4d; color: var(--ink); }
+.hy .hy-4 { background: #b0402a; color: #fff; }
+.hy .hy-5 { background: #7f2716; color: #fff; }
+.hy-months { display: none; }
+
+.hy-card { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; position: sticky; top: 12px; overflow: hidden; }
+.hy-card header { all: unset; display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; text-align: center; padding: 10px 8px; border-bottom: 1px solid var(--rule); background: var(--surface-2); }
+.hy-nav { width: 44px; height: 44px; border: 0; border-radius: 6px; background: none; font-size: 20px !important; cursor: pointer; }
+.hy-nav:hover:not(:disabled) { background: var(--bg-2); } .hy-nav:disabled { opacity: 0.3; cursor: default; }
+.hy-p { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 12px; align-items: center; width: 100%; min-height: 58px; padding: 8px 14px; border: 0; border-bottom: 1px solid var(--rule-soft); background: none; text-align: left; cursor: pointer; }
+.hy-p:last-child { border-bottom: 0; } .hy-p:hover { background: var(--surface-elevated); }
+.hy-p.mark { background: var(--surface-2); }
+.hy-p b { display: block; font-weight: 600; } .hy-p small { display: block; font-size: 12px; color: var(--ink-soft); }
+.hy-face { width: 40px; height: 40px; border-radius: 50%; background: var(--paper-2); overflow: hidden; display: grid; place-items: center; font-size: 12px; font-weight: 600; color: var(--ink-soft); }
+.hy-face img { width: 100%; height: 100%; object-fit: cover; }
+.hy-res { text-align: right; color: var(--ink-soft); white-space: nowrap; }
+.hy-res strong { display: inline-block; padding: 2px 9px; border-radius: 4px; background: var(--signal); color: #fff; font-weight: 700; }
+.hy-res small { margin-top: 2px; }
+
+.hy-lists { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 32px; }
+.hy-lists ol { list-style: none; margin-top: 8px; border-top: 1px solid var(--rule); }
+.hy-lists li button { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 12px; align-items: center; width: 100%; min-height: 46px; padding: 6px 0; border: 0; border-bottom: 1px solid var(--rule); background: none; text-align: left; cursor: pointer; }
+.hy-lists li button:hover { background: rgba(255, 255, 255, 0.35); }
+.hy-lists b { font-variant-numeric: tabular-nums; font-size: 17px; }
+.hy-msg { padding: 36px 16px; text-align: center; color: var(--ink-soft); }
+
+@media (max-width: 960px) { .hy-main { grid-template-columns: minmax(0, 1fr); } .hy-card { position: static; } }
+@media (max-width: 640px) {
+  .hy-figs { grid-template-columns: 1fr 1fr; } .hy-figs dd { font-size: 22px; }
+  .hy-tools input { flex: 1 1 100%; font-size: 16px; }
+  .hy-main { gap: 18px; }
+  /* One month at a time, so the day you tap opens right underneath. */
+  .hy-months { display: flex; gap: 4px; overflow-x: auto; margin-bottom: 12px; }
+  .hy-months button { flex: 1 0 auto; height: 40px; padding: 0 7px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); }
+  .hy-months button[aria-pressed=true] { background: var(--navy); color: var(--chalk); font-weight: 600; }
+  .hy-cal { display: block; } .hy-m:not(.on) { display: none; }
+  .hy-d { aspect-ratio: auto; height: 42px; font-size: 16px; }
+  .hy-lists { grid-template-columns: minmax(0, 1fr); }
+}
