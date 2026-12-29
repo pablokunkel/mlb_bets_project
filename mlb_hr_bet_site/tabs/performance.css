@@ -1,0 +1,69 @@
+/* Performance tab. Everything is prefixed pf- and uses the :root colours.
+   Red is always our picks, tan is every hitter on the board. */
+.pf { color: var(--ink); font-size: 14px; }
+.pf h2 { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; }
+.pf-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-bottom: 16px; }
+.pf-head p, .pf-soft { color: var(--ink-soft); }
+.pf h3 { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+.pf-sub { color: var(--ink-soft); margin: 3px 0 16px; max-width: 62ch; }
+.pf-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.pf-box { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 20px 22px; }
+
+.pf-box.top { display: flex; flex-direction: column; justify-content: center; }
+.pf-hero { font-size: 72px; font-weight: 800; letter-spacing: -0.04em; line-height: 1; }
+.pf-hero + p { font-size: 17px; margin: 6px 0 20px; }
+.pf-vs { display: grid; grid-template-columns: auto minmax(0, 1fr) 48px; gap: 10px 12px; align-items: center; }
+.pf-bar { height: 18px; border-radius: 0 4px 4px 0; background: var(--rule); min-width: 2px; }
+.pf-bar.us { background: var(--signal); }
+.pf-num { font-weight: 600; font-variant-numeric: tabular-nums; }
+.pf-note { font-size: 13px; color: var(--ink-soft); margin-top: 16px; }
+
+.pf-key { display: flex; gap: 16px; font-size: 13px; color: var(--ink-soft); margin-bottom: 8px; }
+.pf-key span { display: inline-flex; align-items: center; gap: 6px; }
+.pf-key i { width: 11px; height: 11px; border-radius: 2px; background: var(--rule); }
+.pf-key i.us { background: var(--signal); } .pf-key i.dot { border-radius: 50%; }
+.pf-months { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; text-align: center; }
+.pf-cols { height: 168px; display: flex; align-items: flex-end; justify-content: center; gap: 2px; border-bottom: 1px solid var(--border-strong); }
+.pf-cols div { width: 38%; max-width: 24px; border-radius: 4px 4px 0 0; background: var(--rule); position: relative; }
+.pf-cols .us { background: var(--signal); }
+.pf-cols .us span { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); padding-bottom: 3px; font-size: 13px; font-weight: 600; }
+.pf-months p { margin-top: 6px; font-weight: 600; line-height: 1.3; } .pf-months small { font-size: 12px; font-weight: 400; color: var(--ink-soft); }
+
+.pf-ranks { position: relative; display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 8px 12px; align-items: center; }
+.pf-ranks .t { display: flex; align-items: center; gap: 8px; position: relative; }
+.pf-ranks .t::after { content: ''; position: absolute; top: -4px; bottom: -4px; left: var(--avg); border-left: 1.5px dashed var(--ink-soft); }
+.pf-ranks .pf-num { position: relative; z-index: 1; background: var(--surface); padding: 0 4px; }
+.pf-avg { grid-column: 2; font-size: 12px; color: var(--ink-soft); padding-left: var(--avg); white-space: nowrap; }
+
+.pf-f { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 0 12px; align-items: center; }
+.pf-track { position: relative; height: 40px; border-bottom: 1px solid var(--rule-soft); }
+.pf-track i { position: absolute; top: 50%; height: 3px; margin-top: -1.5px; background: var(--rule); }
+.pf-track b { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px; border-radius: 50%; background: var(--border-strong); box-shadow: 0 0 0 2px var(--surface); }
+.pf-track b.hi { background: var(--clay); }
+.pf-track span { position: absolute; top: 50%; transform: translateY(-50%); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pf-key i.lo { background: var(--border-strong); } .pf-key i.hi { background: var(--clay); }
+
+.pf-book { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px; margin-bottom: 4px; }
+.pf-book dt { font-size: 13px; color: var(--ink-soft); } .pf-book dd { font-size: 26px; font-weight: 700; line-height: 1.2; }
+.pf-book dd small { display: block; font-size: 13px; font-weight: 400; color: var(--ink-soft); }
+
+.pf table.pf-t { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.pf-t th { font-size: 12px; font-weight: 500; color: var(--ink-soft); text-align: right; padding: 4px 0 6px 10px; border-bottom: 1px solid var(--rule); }
+.pf-t td { text-align: right; padding: 8px 0 8px 10px; border-bottom: 1px solid var(--rule-soft); }
+.pf-t th:first-child, .pf-t td:first-child { text-align: left; padding-left: 0; }
+.pf-t tbody tr { cursor: pointer; } .pf-t tbody tr:hover td { background: var(--surface-elevated); }
+.pf-t tr:last-child td { border-bottom: 0; }
+.pf-t button { font: inherit; font-weight: 600; color: inherit; border: 0; background: none; padding: 0; text-align: left; cursor: pointer; }
+.pf :focus-visible, .pf-more :focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
+
+.pf-more { margin-top: 24px; border-top: 1px solid var(--rule); }
+.pf-more > summary { padding: 16px 0; font-size: 16px; font-weight: 700; cursor: pointer; }
+.pf-more > summary span { font-weight: 400; font-size: 14px; color: var(--ink-soft); }
+.pf-msg { padding: 36px 16px; text-align: center; color: var(--ink-soft); }
+
+@media (max-width: 860px) { .pf-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 480px) {
+  .pf-grid { gap: 14px; } .pf-box { padding: 16px; } .pf-hero { font-size: 60px; }
+  .pf-months { gap: 4px; } .pf-cols { height: 140px; } .pf-cols .us span { font-size: 12px; }
+  .pf-book dd { font-size: 22px; }
+}

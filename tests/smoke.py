@@ -5450,6 +5450,30 @@ def pin_fetch_pick_odds_name_matching() -> Result:
 # 2026-09-07: pre-game pick revalidation (audit P0-1 / P1-4)
 # ---------------------------------------------------------------------------
 
+def pin_site_window_holds_in_offseason() -> Result:
+    """Rolling site windows count from today in season, and from the last
+    outcomes date once games have stopped for over a week."""
+    import sqlite3
+    from datetime import datetime as _dt
+    from site_window import window_start
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE outcomes (date TEXT)")
+    empty = window_start(conn, 60, _dt(2026, 12, 28))
+    conn.execute("INSERT INTO outcomes VALUES ('2026-10-28')")
+    want = {
+        "no outcomes: from today": empty == "2026-10-29",
+        "next morning: from today": window_start(conn, 60, _dt(2026, 10, 29, 12)) == "2026-08-30",
+        "a week idle: from today": window_start(conn, 60, _dt(2026, 11, 4)) == "2026-09-05",
+        "December: from the last game": window_start(conn, 60, _dt(2026, 12, 28)) == "2026-08-30",
+        "next March: unchanged": window_start(conn, 60, _dt(2027, 3, 20)) == "2026-08-30",
+    }
+    conn.close()
+    bad = [k for k, ok in want.items() if not ok]
+    if bad:
+        return Result("site windows hold in the offseason", Result.HALT, "; ".join(bad))
+    return Result("site windows hold in the offseason", Result.PASS, f"{len(want)} checks")
+
+
 def pin_revalidate_classify_status() -> Result:
     """detailedState -> dead / pending / started families."""
     from revalidate_picks import classify_status as c
@@ -5650,6 +5674,35 @@ def pin_site_assets_under_cf_limit() -> Result:
     return Result("site assets under CF 25 MiB cap", Result.PASS, "largest asset under 20 MiB")
 
 
+def pin_season_history_export() -> Result:
+    """season_history.json: live picks only, one per hitter per day, best
+    score first. The raw_data.csv replay days never count as cards."""
+    from export_season_history import REPLAY_END, build_season_history
+    live = "2026-05-01"
+    data = {
+        "generated": "t",
+        "batters": [{"id": 1, "name": "Low", "team": "A"}, {"id": 2, "name": "High", "team": "B"}],
+        "cells": {
+            "1": {live: {"ab": 4, "h": 0, "hr": 0, "c": 70.0, "sel": 1},
+                  REPLAY_END: {"ab": 4, "h": 1, "hr": 1, "c": 90.0, "sel": 1}},
+            "2": {live: {"ab": 4, "h": 2, "hr": 2, "c": 80.0, "sel": 1,
+                         "hrs": [{"dist": 390, "ev": 100.1, "pit": "P"},
+                                 {"dist": 440, "ev": 110.5, "pit": "Q"}]},
+                  "2026-05-02": {"ab": 4, "h": 1, "hr": 1, "c": 60.0}},
+        },
+    }
+    days = build_season_history(data)["days"]
+    want = {
+        "one live day": [d["date"] for d in days] == [live],
+        "best score first": [p["name"] for p in days[0]["picks"]] == ["High", "Low"],
+        "longest homer kept": days[0]["picks"][0].get("dist") == 440 and days[0]["picks"][0]["off"] == "Q",
+    }
+    bad = [k for k, ok in want.items() if not ok]
+    if bad:
+        return Result("season_history.json export", Result.HALT, "; ".join(bad))
+    return Result("season_history.json export", Result.PASS, f"{len(want)} checks")
+
+
 def pin_heatmap_sharding_round_trip() -> Result:
     """_write_heatmap_sharded splits cells by size, lists shards in the head
     file, removes orphan shards, and the union of shards equals the input."""
@@ -5689,6 +5742,40 @@ def pin_heatmap_sharding_round_trip() -> Result:
         return Result("heatmap sharding round trip", Result.PASS, f"{n} shards, union == input, orphan removed")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def pin_hitters_export_compact() -> Result:
+    """hitters.json keeps every game and homer, drops replayed picks (the
+    raw_data.csv backfill) and points each batter at the right shard."""
+    from export_hitters import GAME_COLS, REPLAY_END, build_hitters
+    live, replay = "2026-05-01", REPLAY_END
+    data = {
+        "generated": "t", "through": {}, "dates": [replay, live],
+        "batters": [{"id": 7, "name": "A B", "team": "NYY"}],
+        "cells": {"7": {
+            live: {"ab": 4, "h": 2, "hr": 1, "d2": 1, "c": 70.1, "rk": 3, "sel": 1,
+                   "opp": "P Q", "f": {"pw": 80.4},
+                   "hrs": [{"inn": 3, "pit": "R S", "ev": 101.2, "dist": 401, "ven": "Park"}]},
+            replay: {"ab": 3, "h": 0, "hr": 0, "c": 60.0, "rk": 1, "sel": 1},
+        }},
+    }
+    out = build_hitters(data, {"7": 2})
+    b = out["batters"][0]
+    old, new = (dict(zip(GAME_COLS, g)) for g in b["games"])
+    want = {
+        "replayed pick not counted": old["sel"] == 0,
+        "live pick counted": new["sel"] == 1,
+        "games in date order": (old["d"], new["d"]) == (0, 1),
+        "pitcher name": out["people"][new["opp"]] == "P Q",
+        "double kept": new["xb"] == 2,
+        "factor rounded": new["pw"] == 80 and new["mu"] is None,
+        "homer kept": len(b["homers"]) == 1 and b["homers"][0][0] == 1,
+        "shard": b["sh"] == 2,
+    }
+    bad = [k for k, ok in want.items() if not ok]
+    if bad:
+        return Result("hitters.json export", Result.HALT, "; ".join(bad))
+    return Result("hitters.json export", Result.PASS, f"{len(want)} checks")
 
 
 def pin_fetch_pick_odds_board_candidates() -> Result:
@@ -5736,6 +5823,32 @@ def pin_fetch_pick_odds_board_candidates() -> Result:
 # ---------------------------------------------------------------------------
 # B40 (2026-09-11): market edge — odds arithmetic, calibration, edge card
 # ---------------------------------------------------------------------------
+
+def pin_track_record_export() -> Result:
+    """track_record.json: live picks only, each compared with the whole board,
+    and factor ends that keep tied scores together."""
+    from export_track_record import REPLAY_END, build_track_record
+    live = "2026-05-01"
+    cells = {str(i): {live: {"ab": 4, "hr": int(i > 900), "rk": 1001 - i, "c": float(i),
+                             "sel": 1 if i > 992 else None, "f": {"pw": float(i), "pk": 50.0}}}
+             for i in range(1, 1001)}
+    cells["1"][REPLAY_END] = {"ab": 4, "hr": 1, "rk": 1, "c": 99.0, "sel": 1}
+    data = {"generated": "t", "cells": cells,
+            "batters": [{"id": i, "name": f"H{i}", "team": "A"} for i in range(1, 1001)]}
+    t = build_track_record(data)
+    power = next(f for f in t["factors"] if f["key"] == "pw")
+    want = {
+        "replayed pick left out": t["picks"] == [8, 8] and t["from"] == live,
+        "board tally": t["board"] == [1000, 100],
+        "rank bands cover the board": sum(r["tally"][0] for r in t["ranks"]) == 1000,
+        "power ends": power["low"] == [200, 0] and power["high"] == [200, 100],
+        "constant factor dropped": all(f["key"] != "pk" for f in t["factors"]),
+    }
+    bad = [k for k, ok in want.items() if not ok]
+    if bad:
+        return Result("track_record.json export", Result.HALT, "; ".join(bad))
+    return Result("track_record.json export", Result.PASS, f"{len(want)} checks")
+
 
 def pin_market_edge_odds_math() -> Result:
     """american_to_implied / devig / unit_pl are the textbook formulas."""
@@ -6319,13 +6432,17 @@ PIN_TESTS: list[Callable[[], Result]] = [
     pin_hr_prop_odds_table_exists,
     pin_fetch_pick_odds_name_matching,
     pin_fetch_pick_odds_is_fail_soft,
+    pin_track_record_export,
     pin_market_edge_odds_math,
     pin_market_edge_platt_and_edge_card,
     pin_fetch_pick_odds_board_candidates,
     # 2026-09-11: Cloudflare asset cap + heatmap sharding
+    pin_season_history_export,
     pin_site_assets_under_cf_limit,
     pin_heatmap_sharding_round_trip,
+    pin_hitters_export_compact,
     # 2026-09-07: pre-game pick revalidation
+    pin_site_window_holds_in_offseason,
     pin_revalidate_classify_status,
     pin_started_games_are_not_scored,
     pin_revalidate_plan_swaps_scratched_and_dead,
