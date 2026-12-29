@@ -5650,6 +5650,35 @@ def pin_site_assets_under_cf_limit() -> Result:
     return Result("site assets under CF 25 MiB cap", Result.PASS, "largest asset under 20 MiB")
 
 
+def pin_season_history_export() -> Result:
+    """season_history.json: live picks only, one per hitter per day, best
+    score first. The raw_data.csv replay days never count as cards."""
+    from export_season_history import REPLAY_END, build_season_history
+    live = "2026-05-01"
+    data = {
+        "generated": "t",
+        "batters": [{"id": 1, "name": "Low", "team": "A"}, {"id": 2, "name": "High", "team": "B"}],
+        "cells": {
+            "1": {live: {"ab": 4, "h": 0, "hr": 0, "c": 70.0, "sel": 1},
+                  REPLAY_END: {"ab": 4, "h": 1, "hr": 1, "c": 90.0, "sel": 1}},
+            "2": {live: {"ab": 4, "h": 2, "hr": 2, "c": 80.0, "sel": 1,
+                         "hrs": [{"dist": 390, "ev": 100.1, "pit": "P"},
+                                 {"dist": 440, "ev": 110.5, "pit": "Q"}]},
+                  "2026-05-02": {"ab": 4, "h": 1, "hr": 1, "c": 60.0}},
+        },
+    }
+    days = build_season_history(data)["days"]
+    want = {
+        "one live day": [d["date"] for d in days] == [live],
+        "best score first": [p["name"] for p in days[0]["picks"]] == ["High", "Low"],
+        "longest homer kept": days[0]["picks"][0].get("dist") == 440 and days[0]["picks"][0]["off"] == "Q",
+    }
+    bad = [k for k, ok in want.items() if not ok]
+    if bad:
+        return Result("season_history.json export", Result.HALT, "; ".join(bad))
+    return Result("season_history.json export", Result.PASS, f"{len(want)} checks")
+
+
 def pin_heatmap_sharding_round_trip() -> Result:
     """_write_heatmap_sharded splits cells by size, lists shards in the head
     file, removes orphan shards, and the union of shards equals the input."""
@@ -6323,6 +6352,7 @@ PIN_TESTS: list[Callable[[], Result]] = [
     pin_market_edge_platt_and_edge_card,
     pin_fetch_pick_odds_board_candidates,
     # 2026-09-11: Cloudflare asset cap + heatmap sharding
+    pin_season_history_export,
     pin_site_assets_under_cf_limit,
     pin_heatmap_sharding_round_trip,
     # 2026-09-07: pre-game pick revalidation

@@ -2068,6 +2068,8 @@ def export_heatmap(conn, out_dir: Path) -> None:
     # as the 'main' DB).
     db_path = Path(conn.execute("PRAGMA database_list").fetchone()[2])
     data = mod.build_dataset(db_path)
+    from export_season_history import write_season_history
+    print(f"  Exported {write_season_history(out_dir, data).name}")
     n_shards = _write_heatmap_sharded(out_dir, data)
     print(f"  Exported heatmap.json ({len(data.get('batters', []))} batters, "
           f"{len(data.get('dates', []))} dates, cells in {n_shards} shard(s))")
