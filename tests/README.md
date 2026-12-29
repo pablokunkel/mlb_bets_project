@@ -79,3 +79,8 @@ environment (CI when we add it). Adding `pytest` as a dependency is
 fine but unnecessary for this scope — the runner is ~50 lines of plain
 Python and the diagnostic value comes from the assertions, not the
 framework. Switch to pytest later if the test count grows past ~30.
+
+## Explore tab data
+
+`python -m tests.explore_smoke` checks the packing in `build_explorer_data.py`
+and that every file in `mlb_hr_bet_site/data/explore/` is readable. Offline.

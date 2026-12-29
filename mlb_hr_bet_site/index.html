@@ -2022,6 +2022,7 @@
       text-transform: uppercase; letter-spacing: 0.05em; margin-top: 2px;
     }
   </style>
+  <link rel="stylesheet" href="tabs/explore.css" />
 </head>
 <body>
   <div class="container">
@@ -2036,9 +2037,13 @@
       <div class="tab" data-panel="lab">Lab</div>
       <div class="tab" data-panel="hrrecap">HR Recap</div>
       <div class="tab" data-panel="hitters">Hitters</div>
+      <div class="tab" data-panel="explore">Explore</div>
       <div class="tab" data-panel="history">History</div>
       <div class="tab" data-panel="stats">Performance</div>
     </div>
+
+    <!-- EXPLORE: filled in by tabs/explore.js on first open -->
+    <div class="panel" id="panel-explore"></div>
 
     <!-- TODAY'S PICKS -->
     <div class="panel active" id="panel-today">
@@ -5701,5 +5706,6 @@
     // Hitters tab loads on first activation (heatmap.json is large).
     renderPerformance();
   </script>
+  <script src="tabs/explore.js"></script>
 </body>
 </html>
