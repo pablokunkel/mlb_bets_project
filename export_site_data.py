@@ -2156,6 +2156,8 @@ def main():
         export_hr_recap(conn, out_dir, days=args.days)
         export_hr_leaderboard(conn, out_dir, days=14, top_n=40)
         export_heatmap(conn, out_dir)
+        from export_track_record import export_track_record
+        print(f"  Exported {export_track_record(out_dir).name}")
     finally:
         conn.close()
     print("\nDone.")
