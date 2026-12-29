@@ -5715,6 +5715,40 @@ def pin_heatmap_sharding_round_trip() -> Result:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def pin_hitters_export_compact() -> Result:
+    """hitters.json keeps every game and homer, drops replayed picks (the
+    raw_data.csv backfill) and points each batter at the right shard."""
+    from export_hitters import GAME_COLS, REPLAY_END, build_hitters
+    live, replay = "2026-05-01", REPLAY_END
+    data = {
+        "generated": "t", "through": {}, "dates": [replay, live],
+        "batters": [{"id": 7, "name": "A B", "team": "NYY"}],
+        "cells": {"7": {
+            live: {"ab": 4, "h": 2, "hr": 1, "d2": 1, "c": 70.1, "rk": 3, "sel": 1,
+                   "opp": "P Q", "f": {"pw": 80.4},
+                   "hrs": [{"inn": 3, "pit": "R S", "ev": 101.2, "dist": 401, "ven": "Park"}]},
+            replay: {"ab": 3, "h": 0, "hr": 0, "c": 60.0, "rk": 1, "sel": 1},
+        }},
+    }
+    out = build_hitters(data, {"7": 2})
+    b = out["batters"][0]
+    old, new = (dict(zip(GAME_COLS, g)) for g in b["games"])
+    want = {
+        "replayed pick not counted": old["sel"] == 0,
+        "live pick counted": new["sel"] == 1,
+        "games in date order": (old["d"], new["d"]) == (0, 1),
+        "pitcher name": out["people"][new["opp"]] == "P Q",
+        "double kept": new["xb"] == 2,
+        "factor rounded": new["pw"] == 80 and new["mu"] is None,
+        "homer kept": len(b["homers"]) == 1 and b["homers"][0][0] == 1,
+        "shard": b["sh"] == 2,
+    }
+    bad = [k for k, ok in want.items() if not ok]
+    if bad:
+        return Result("hitters.json export", Result.HALT, "; ".join(bad))
+    return Result("hitters.json export", Result.PASS, f"{len(want)} checks")
+
+
 def pin_fetch_pick_odds_board_candidates() -> Result:
     """B40: load_board_from_db returns picks first, then the top-N starters by
     composite (skipping bench / likely-out / duplicates), and the whole board."""
@@ -6349,6 +6383,7 @@ PIN_TESTS: list[Callable[[], Result]] = [
     # 2026-09-11: Cloudflare asset cap + heatmap sharding
     pin_site_assets_under_cf_limit,
     pin_heatmap_sharding_round_trip,
+    pin_hitters_export_compact,
     # 2026-09-07: pre-game pick revalidation
     pin_site_window_holds_in_offseason,
     pin_revalidate_classify_status,
