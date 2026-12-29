@@ -2071,6 +2071,9 @@ def export_heatmap(conn, out_dir: Path) -> None:
     n_shards = _write_heatmap_sharded(out_dir, data)
     print(f"  Exported heatmap.json ({len(data.get('batters', []))} batters, "
           f"{len(data.get('dates', []))} dates, cells in {n_shards} shard(s))")
+    from export_hitters import write_hitters
+    out = write_hitters(out_dir, data)
+    print(f"  Exported {out.name} ({out.stat().st_size / 1048576:.1f} MiB)")
 
 
 # Cloudflare Workers static assets reject any single file over 25 MiB — on

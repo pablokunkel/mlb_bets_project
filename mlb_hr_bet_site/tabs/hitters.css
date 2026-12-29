@@ -1,0 +1,135 @@
+/* Hitters tab. Everything is prefixed ht- and uses the :root colours. */
+.ht { color: var(--ink); font-size: 14px; }
+.ht button, .ht input, .ht select, .ht-dlg button, .ht-dlg select { font: inherit; color: inherit; }
+.ht :focus-visible, .ht-dlg :focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
+.ht-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-bottom: 14px; }
+.ht-head h2, .ht-dlg h2 { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; }
+.ht-head p { color: var(--ink-soft); }
+
+.ht-ctl { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.ht-ctl input, .ht-ctl select, .ht-dlg select {
+  height: 40px; padding: 0 12px; border: 1px solid var(--rule); border-radius: 6px;
+  background: var(--surface); min-width: 0;
+}
+.ht-ctl input { flex: 1 1 180px; }
+.ht [hidden] { display: none; }
+.ht-seg { display: inline-flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; background: var(--surface); }
+.ht-seg button { height: 38px; padding: 0 13px; border: 0; background: none; cursor: pointer; white-space: nowrap; }
+.ht-seg button + button { border-left: 1px solid var(--rule-soft); }
+.ht-seg button[aria-pressed=true] { background: var(--navy); color: var(--chalk); font-weight: 600; }
+
+.ht-key { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: center; color: var(--ink-soft); font-size: 12px; margin-bottom: 8px; min-height: 20px; }
+.ht-key span { display: inline-flex; align-items: center; gap: 6px; }
+.ht-key i { display: inline-block; }
+.ht-key .hr { width: 3px; height: 14px; background: var(--signal); }
+.ht-key .pk { width: 14px; height: 3px; background: var(--grass); }
+.ht-key .gm { width: 2px; height: 6px; background: var(--border); }
+.ht-key .ramp { width: 90px; height: 10px; border-radius: 2px; }
+.ht-key .ring { width: 14px; height: 14px; border-radius: 3px; box-shadow: inset 0 0 0 2px var(--grass-deep); }
+
+/* Season strips */
+.ht-list { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
+.ht-row, .ht-cols {
+  display: grid; align-items: center; gap: 0 14px; width: 100%; padding: 0 16px;
+  grid-template-columns: 26px 40px minmax(120px, 190px) 44px minmax(0, 1fr) 92px 104px;
+}
+.ht-cols { height: 34px; font-size: 12px; color: var(--ink-soft); border-bottom: 1px solid var(--rule); background: var(--surface-2); }
+.ht-cols .r { text-align: right; }
+.ht-row { height: 58px; border: 0; border-bottom: 1px solid var(--rule-soft); background: none; text-align: left; cursor: pointer; }
+.ht-row:last-child { border-bottom: 0; }
+.ht-row:hover { background: var(--surface-elevated); }
+.ht-n { color: var(--ink-soft); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ht-face { width: 40px; height: 40px; border-radius: 50%; background: var(--paper-2); object-fit: cover; display: grid; place-items: center; font-size: 12px; font-weight: 600; color: var(--ink-soft); overflow: hidden; }
+.ht-face img { width: 100%; height: 100%; object-fit: cover; }
+.ht-who { min-width: 0; }
+.ht-who b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ht-who small { font-size: 12px; color: var(--ink-soft); }
+.ht-hr { font-size: 22px; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+.ht-stat { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ht-stat small { display: block; font-size: 12px; color: var(--ink-soft); }
+.ht-strip { display: block; width: 100%; height: 34px; }
+.ht-strip .g { stroke: var(--border); } .ht-strip .h { stroke: var(--signal); } .ht-strip .p { stroke: var(--grass); }
+.ht-strip path { fill: none; vector-effect: non-scaling-stroke; }
+.ht-months { position: relative; height: 16px; }
+.ht-months span { position: absolute; }
+.ht-more { display: block; margin: 14px auto 0; height: 42px; padding: 0 20px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); cursor: pointer; font-weight: 600; }
+.ht-more:hover { background: var(--surface-elevated); }
+.ht-msg { padding: 36px 16px; text-align: center; color: var(--ink-soft); }
+
+/* Day grid */
+.ht-grid { overflow: auto; max-height: 76vh; border: 1px solid var(--rule); border-radius: 8px; background: var(--surface); }
+.ht-grid table { border-collapse: separate; border-spacing: 2px; }
+.ht-grid td { vertical-align: middle; }
+.ht-grid thead th { position: sticky; top: 0; z-index: 2; background: var(--surface-2); font-size: 11px; font-weight: 500; color: var(--ink-soft); height: 32px; min-width: 30px; }
+.ht-grid tbody th { position: sticky; left: 0; z-index: 1; background: var(--surface); text-align: left; min-width: 190px; font-weight: 400; }
+.ht-grid thead th:first-child { left: 0; z-index: 3; text-align: left; padding-left: 12px; }
+.ht-grid tbody th button { width: 100%; height: 30px; padding: 0 10px 0 12px; border: 0; background: none; cursor: pointer; display: flex; gap: 8px; align-items: center; }
+.ht-grid tbody th b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ht-grid tbody th small { font-size: 12px; color: var(--ink-soft); margin-left: auto; white-space: nowrap; }
+
+/* One game: used by the grid and by the player calendar */
+.ht-day { position: relative; display: grid; place-items: center; width: 100%; height: 30px; padding: 0; border: 0; border-radius: 3px; font-size: 11px; line-height: 1; cursor: pointer; font-variant-numeric: tabular-nums; }
+.ht-day.off { cursor: default; color: var(--ink-muted); }
+.ht-day.none { background: repeating-linear-gradient(45deg, var(--paper-2) 0 3px, var(--surface) 3px 6px); }
+.ht-day.pick { box-shadow: inset 0 0 0 2px var(--grass-deep); }
+.ht-day.on { outline: 2px solid var(--navy); outline-offset: 1px; z-index: 1; }
+.ht-ball { width: 19px; height: 19px; border-radius: 50%; background: #fff; border: 2px solid var(--signal); color: var(--signal); font-weight: 700; font-size: 11px; display: grid; place-items: center; }
+
+/* Player view */
+.ht-dlg { margin: auto; width: min(920px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); color: var(--ink); overflow: auto; overscroll-behavior: contain; }
+.ht-dlg::backdrop { background: rgba(15, 26, 48, 0.6); }
+.ht-top { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 14px; padding: 16px 20px; background: var(--surface); border-bottom: 1px solid var(--rule); }
+.ht-top .ht-face { width: 56px; height: 56px; flex: none; }
+.ht-top p { color: var(--ink-soft); }
+.ht-x { margin-left: auto; flex: none; width: 44px; height: 44px; border: 0; border-radius: 6px; background: none; font-size: 24px !important; cursor: pointer; }
+.ht-x:hover { background: var(--surface-2); }
+.ht-body { padding: 18px 20px 24px; }
+.ht-figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(124px, 1fr)); gap: 14px 20px; }
+.ht-figs dt { font-size: 12px; color: var(--ink-soft); }
+.ht-figs dd { font-size: 22px; font-weight: 700; line-height: 1.25; }
+.ht-figs dd small { display: block; font-size: 12px; font-weight: 400; color: var(--ink-soft); }
+.ht-sec { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 26px 0 10px; }
+.ht-sec h3 { font-size: 16px; font-weight: 700; margin-right: auto; }
+.ht-cal { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 16px 20px; }
+.ht-cal h4 { font-size: 13px; font-weight: 600; margin-bottom: 5px; }
+.ht-cal h4 span { font-weight: 400; color: var(--ink-soft); }
+.ht-cal div.m { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.ht-cal .ht-day { height: 26px; }
+.ht-game { margin-top: 16px; padding: 14px 16px; border-radius: 8px; background: var(--surface-2); }
+.ht-game h4 { font-size: 15px; font-weight: 700; }
+.ht-game p { color: var(--ink-soft); margin-top: 2px; }
+.ht-bars { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 6px 24px; margin-top: 12px; }
+.ht-bars div { display: grid; grid-template-columns: 62px 1fr 26px; gap: 10px; align-items: center; font-size: 13px; }
+.ht-bars i { height: 8px; border-radius: 0 4px 4px 0; background: var(--clay); }
+.ht-bars em { font-style: normal; text-align: right; font-variant-numeric: tabular-nums; }
+.ht-link { margin-top: 12px; min-height: 32px; border: 0; background: none; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; padding: 0; font-weight: 600; }
+.ht-raw { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px 20px; margin-top: 10px; font-size: 13px; }
+.ht-raw div { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--rule-soft); padding: 3px 0; }
+.ht-raw span { color: var(--ink-soft); }
+.ht-log { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.ht-log th { font-size: 12px; font-weight: 500; color: var(--ink-soft); text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--rule); }
+.ht-log td { padding: 8px; border-bottom: 1px solid var(--rule-soft); text-align: right; white-space: nowrap; }
+.ht-log .l { text-align: left; } .ht-log .w { white-space: normal; }
+.ht-log small { display: none; }
+.ht-log .pick { font-weight: 600; color: var(--grass-deep); }
+
+@media (max-width: 760px) {
+  .ht-ctl input { flex-basis: 100%; }
+  .ht-ctl input, .ht-ctl select, .ht-dlg select { font-size: 16px; }
+  .ht-ctl select { flex: 1 1 40%; }
+  .ht-seg { flex: 1 1 100%; } .ht-seg button { flex: 1; padding: 0 6px; }
+  .ht-cols { display: none; }
+  .ht-row { height: auto; padding: 11px 12px 9px; gap: 6px 10px; grid-template-columns: 40px minmax(0, 1fr) auto auto; }
+  .ht-n { display: none; }
+  .ht-hr { order: 3; min-width: 30px; } .ht-stat.b { order: 2; }
+  .ht-stat.a { display: none; }
+  .ht-strip { order: 4; grid-column: 1 / -1; height: 26px; }
+  .ht-grid tbody th { min-width: 132px; max-width: 132px; }
+  .ht-dlg { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; }
+  .ht-top { padding: 10px 8px 10px 16px; } .ht-body { padding: 16px 16px 32px; }
+  .ht-dlg h2 { font-size: 21px; }
+  .ht-figs { grid-template-columns: 1fr 1fr; }
+  .ht-cal { grid-template-columns: 1fr 1fr; gap: 14px; }
+  .ht-cal .ht-day { height: 24px; font-size: 10px; } .ht-cal .ht-ball { width: 17px; height: 17px; font-size: 10px; }
+  .ht-log .x { display: none; } .ht-log small { display: block; color: var(--ink-soft); font-size: 12px; }
+}
