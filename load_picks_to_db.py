@@ -119,6 +119,16 @@ def load_picks(json_path: Path, db_path: Path | None = None) -> tuple[int, int]:
     conn.commit()
 
     if no_games:
+        # Persist the off-day signal so export_site_data can see it in
+        # workflows that never had results/picks_<date>.json on disk.
+        conn.execute(
+            "INSERT INTO slate_status (date, no_games, updated_at) "
+            "VALUES (?, 1, datetime('now')) "
+            "ON CONFLICT(date) DO UPDATE SET no_games = 1, "
+            "updated_at = excluded.updated_at",
+            (date_str,),
+        )
+        conn.commit()
         print(f"  [B33] {date_str} is a no-games day - 0 rows loaded "
               f"(any prior rows for this date were cleared).")
         conn.close()

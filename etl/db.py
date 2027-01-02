@@ -498,6 +498,18 @@ def create_tables(conn: sqlite3.Connection):
         ON daily_picks(date, selected);
 
     -- ================================================================
+    -- Per-date slate status (B33 follow-up, 2026-12-16).
+    -- load_picks_to_db writes a row when the picks JSON says no_games.
+    -- export_site_data reads it so the slate date no longer depends on
+    -- results/picks_<date>.json existing in the running workflow.
+    -- ================================================================
+    CREATE TABLE IF NOT EXISTS slate_status (
+        date            TEXT PRIMARY KEY,
+        no_games        INTEGER NOT NULL DEFAULT 0,
+        updated_at      TEXT DEFAULT (datetime('now'))
+    );
+
+    -- ================================================================
     -- Actual outcomes (overnight ETL after games finish)
     -- ================================================================
     CREATE TABLE IF NOT EXISTS outcomes (
